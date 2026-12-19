@@ -17,7 +17,7 @@ os.environ["STUDIO_DATA"] = os.path.join(TMP, "data")
 os.environ["STUDIO_WORKFLOWS"] = os.path.join(TMP, "flows")
 os.environ.setdefault("STUDIO_MODELS", os.path.join(ROOT, "models"))
 
-from studio import ad, captions, comfy, edit, faceswap, ff  # noqa: E402
+from studio import ad, captions, comfy, edit, faceswap, ff, setup_models  # noqa: E402
 
 VID = os.path.join(TMP, "in.mp4")
 subprocess.run([ff.exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25",
@@ -97,6 +97,72 @@ if speech and captions.ready():
           ws[:5])
 else:
     print("  skip real speech test (set STUDIO_TEST_SPEECH and install the model)")
+
+# ---- face-model download: resume, checksum, plain-English CLI ---------------
+import hashlib  # noqa: E402
+import http.server  # noqa: E402
+blobs = {"a.onnx": os.urandom(3 << 20), "b.onnx": os.urandom(1 << 20)}
+srv_dir = tempfile.mkdtemp()
+for n, b in blobs.items():
+    open(os.path.join(srv_dir, n), "wb").write(b)
+
+
+class _Quiet(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *a, **k):
+        super().__init__(*a, directory=srv_dir, **k)
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):                                   # honour Range, like GitHub does
+        rng = self.headers.get("Range")
+        data = blobs.get(self.path.strip("/"))
+        if data is None:
+            return self.send_error(404)
+        start = int(rng.split("=")[1].split("-")[0]) if rng else 0
+        self.send_response(206 if rng else 200)
+        self.send_header("Content-Length", str(len(data) - start))
+        self.end_headers()
+        self.wfile.write(data[start:])
+
+
+fsrv = ThreadingHTTPServer(("127.0.0.1", 0), _Quiet)
+threading.Thread(target=fsrv.serve_forever, daemon=True).start()
+real = (setup_models.MODELS, setup_models.MODEL_URL, setup_models.DEST)
+setup_models.MODELS = {n: (hashlib.sha256(b).hexdigest(), True) for n, b in blobs.items()}
+setup_models.MODEL_URL = f"http://127.0.0.1:{fsrv.server_port}/"
+setup_models.DEST = tempfile.mkdtemp()
+try:
+    part = os.path.join(setup_models.DEST, "a.onnx.dl.part")
+    open(part, "wb").write(blobs["a.onnx"][:1 << 20])          # an interrupted earlier try
+    seen = []
+    r = setup_models.download(lambda p, m: seen.append(p))
+    check("models download, resuming a cut transfer", r["downloaded"] == ["a.onnx", "b.onnx"]
+          and setup_models.missing() == [] and not os.path.exists(part)
+          and open(os.path.join(setup_models.DEST, "a.onnx"), "rb").read() == blobs["a.onnx"], r)
+    check("models download reports progress", seen and max(seen) <= 1.0 and seen[-1] > 0.9, seen[-3:])
+    os.remove(os.path.join(setup_models.DEST, "b.onnx"))
+    setup_models.MODELS["b.onnx"] = ("0" * 64, True)
+    try:
+        setup_models.download()
+        check("corrupt model is refused", False)
+    except RuntimeError as e:
+        check("corrupt model is refused", "פגום" in str(e) and setup_models.missing() == ["b.onnx"], e)
+    so, buf = sys.stdout, io.StringIO()
+    sys.stdout = buf
+    try:
+        setup_models.main()
+        code = 0
+    except SystemExit as e:
+        code = e.code
+    finally:
+        sys.stdout = so
+    txt = buf.getvalue()
+    check("CLI failure is plain English for the installer log", code == 1 and txt.isascii()
+          and "FAILED" in txt and "checksum" in txt, txt)
+finally:
+    setup_models.MODELS, setup_models.MODEL_URL, setup_models.DEST = real
+    fsrv.shutdown()
 
 # ---- ComfyUI bridge against a fake local server ---------------------------
 WF = {"1": {"class_type": "VHS_LoadVideo", "inputs": {"video": "x.mp4"}, "_meta": {"title": "Load Video"}},
@@ -202,6 +268,11 @@ check("swap needs consent", r.status_code == 400 and "זכות" in r.get_json()[
 r = c.post("/api/jobs", json={"type": "swap", "video": up["token"], "images": [im["token"]], "consent": True, "engine": "wan"})
 check("full swap explains it is not installed", r.status_code == 400 and "התקן מנוע מלא" in r.get_json()["error"], r.get_json())
 check("ad needs app name", c.post("/api/jobs", json={"type": "ad", "video": up["token"]}).status_code == 400)
+real_dl = webapp.setup_models.download
+webapp.setup_models.download = lambda progress=None, cancel=None: {"downloaded": []}
+r = c.post("/api/setup-models")
+check("models button starts a download job", r.status_code == 200 and r.get_json().get("kind") == "models", r.get_json())
+webapp.setup_models.download = real_dl
 check("status reports the captions model", set(st.get("captions", {})) == {"installed", "ready"}, st.get("captions"))
 
 # ---- faces (only with models) ------------------------------------------

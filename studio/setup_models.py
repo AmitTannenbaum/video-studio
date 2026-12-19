@@ -1,8 +1,10 @@
-"""Download the face models once (about 1.1 GB), checking every file."""
+"""Download the face models once (about 1.1 GB), checking every file.
+Resumes where it stopped and retries, so a dropped connection costs nothing.
+Used by install.bat and by the "download models" button in the studio."""
+import contextlib
 import hashlib
 import os
 import sys
-import urllib.request
 
 from .faceswap import MODEL_URL, MODELS
 
@@ -18,41 +20,59 @@ def sha256(path: str) -> str:
     return h.hexdigest()
 
 
-def fetch(name: str, digest: str) -> None:
-    path = os.path.join(DEST, name)
-    if os.path.exists(path) and sha256(path) == digest:
-        print(f"  {name}: already here")
-        return
-    tmp = path + ".part"
-    with urllib.request.urlopen(MODEL_URL + name, timeout=60) as r, open(tmp, "wb") as f:
-        total = int(r.headers.get("Content-Length") or 0)
-        done, step, tty = 0, -1, sys.stdout.isatty()
-        while True:
-            buf = r.read(1 << 20)
-            if not buf:
-                break
-            f.write(buf)
-            done += len(buf)
-            if total and tty:
-                sys.stdout.write(f"\r  {name}: {done * 100 // total:3d}%  ({done >> 20} / {total >> 20} MB)")
-                sys.stdout.flush()
-            elif total and done * 10 // total != step:      # a log (the installer): one line per 10%
-                step = done * 10 // total
-                print(f"  {name}: {step * 10}%  ({done >> 20} / {total >> 20} MB)", flush=True)
-    if tty:
-        print()
-    if sha256(tmp) != digest:
-        os.remove(tmp)
-        raise SystemExit(f"  {name}: download is corrupt, run install again")
-    os.replace(tmp, path)
+def missing() -> list[str]:
+    return [n for n in MODELS if not os.path.exists(os.path.join(DEST, n))]
+
+
+def download(progress=None, cancel=None) -> dict:
+    """Every model that is not here yet. Raises RuntimeError (Hebrew) on failure."""
+    from .setup_comfy import SetupError, _download
+    os.makedirs(DEST, exist_ok=True)
+    todo = missing()
+    for i, name in enumerate(todo):
+        if cancel is not None and cancel.is_set():
+            raise RuntimeError("ההורדה בוטלה")
+        digest = MODELS[name][0]
+        path = os.path.join(DEST, name)
+        tmp = path + ".dl"
+        p0, p1 = i / len(todo), (i + 1) / len(todo)
+        try:
+            _download(MODEL_URL + name, tmp, progress, p0, p1, f"מודל {i + 1} מתוך {len(todo)} ({name})")
+        except SetupError as e:
+            raise RuntimeError(str(e)) from (e.__context__ or e)
+        if sha256(tmp) != digest:
+            os.remove(tmp)
+            raise RuntimeError(f"הקובץ {name} הגיע פגום. נסו שוב.") from ValueError(f"{name}: checksum mismatch")
+        os.replace(tmp, path)
+    return {"downloaded": todo}
 
 
 def main() -> None:
-    os.makedirs(DEST, exist_ok=True)
-    print(f"Downloading face models to {DEST}")
-    for name, (digest, _) in MODELS.items():
-        fetch(name, digest)
-    print("Models ready.")
+    """Command line (install.bat). Prints plain English only: inside Setup.exe
+    the output is a pipe in the system code page, where Hebrew could crash."""
+    try:
+        sys.stdout.reconfigure(errors="replace")     # e.g. a Hebrew user name in the path
+    except (AttributeError, ValueError):
+        pass
+    out = sys.stdout
+    print(f"Downloading face models to {DEST}", flush=True)
+    last = [-1]
+
+    def progress(p, _msg):
+        step = int(p * 20)
+        if step != last[0]:
+            last[0] = step
+            out.write(f"  face models: {step * 5}%\n")
+            out.flush()
+
+    try:
+        with open(os.devnull, "w", encoding="utf-8") as quiet, contextlib.redirect_stdout(quiet):
+            download(progress)
+    except RuntimeError as e:
+        why = repr(e.__cause__ or e).encode("ascii", "replace").decode()
+        out.write(f"\nFAILED to download the face models: {why}\nRun install.bat again to resume.\n")
+        sys.exit(1)
+    print("Models ready.", flush=True)
 
 
 if __name__ == "__main__":

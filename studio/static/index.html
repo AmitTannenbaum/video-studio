@@ -104,6 +104,8 @@ input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);bo
 <section class="tab on" id="tab-swap">
   <h2>החלפת דמות בסרטון</h2>
   <p class="sub">העלו סרטון ותמונה של הדמות החדשה. ההחלפה נעשית פריים אחרי פריים, על המחשב הזה בלבד.</p>
+  <div class="note w hide" id="models-box"><span id="models-msg"></span>
+    <div class="acts" style="margin-top:8px"><button class="btn" id="btn-models">הורד את מודלי הפנים</button></div></div>
   <div class="g2">
     <div><label>הסרטון</label><div class="drop" id="d-swap-video"></div></div>
     <div><label>הדמות החדשה (תמונה ברורה של הפנים; אפשר כמה תמונות)</label><div class="drop" id="d-swap-img"></div></div>
@@ -479,7 +481,7 @@ var setupSig = '';
 function refreshJobs() {
   return api('GET', '/api/jobs').then(function (j) {
     JOBS = j.jobs; renderJobs();
-    var sig = JOBS.filter(function (x) { return x.kind === 'setup'; }).map(function (x) { return x.id + x.status; }).join();
+    var sig = JOBS.filter(function (x) { return x.kind === 'setup' || x.kind === 'models'; }).map(function (x) { return x.id + x.status; }).join();
     if (sig !== setupSig) { setupSig = sig; loadStatus(); }    // install started / finished: refresh the engine state
   }).catch(function () {});
 }
@@ -496,13 +498,23 @@ $('jobs').addEventListener('click', function (e) {
 });
 setInterval(function () { if (JOBS.some(function (j) { return j.status === 'running' || j.status === 'queued'; })) refreshJobs(); }, 1000);
 
+$('btn-models').addEventListener('click', function () {
+  var b = this; b.disabled = true;
+  api('POST', '/api/setup-models').then(refreshJobs).catch(function (e) { b.disabled = false; alert(e.message || e); });
+});
+
 /* ---------- status ---------- */
 function loadStatus() {
   return api('GET', '/api/status').then(function (s) {
     S.status = s; syncEdit();
     var miss = s.models_missing.length;
     $('st-dot').className = 'dot' + (miss ? ' w' : '');
-    $('st-txt').textContent = miss ? 'חסרים מודלים: הריצו install.bat' : 'רץ מקומית · ' + s.hw.accel;
+    var dl = JOBS.some(function (x) { return x.kind === 'models' && (x.status === 'queued' || x.status === 'running'); });
+    $('st-txt').textContent = miss ? (dl ? 'מוריד את מודלי הפנים...' : 'חסרים מודלי פנים') : 'רץ מקומית · ' + s.hw.accel;
+    $('models-box').classList.toggle('hide', !miss);
+    $('models-msg').textContent = dl ? 'מוריד את מודלי הפנים (כ-1.1GB). ההתקדמות מופיעה ב"התוצאות שלי". אפשר להמשיך לעבוד בינתיים בעריכה ובפרסומות.'
+      : 'מודלי הפנים עוד לא הורדו, ובלעדיהם אי אפשר להחליף פנים. ההורדה היא כ-1.1GB, פעם אחת, וממשיכה מאותה נקודה אם נקטעה.';
+    $('btn-models').disabled = dl;
     var g = s.hw.gpu;
     $('hw').innerHTML = '<span>מערכת</span><span>' + esc(s.hw.os) + '</span><span>האצה להחלפת פנים</span><span>' + esc(s.hw.accel) + '</span>'
       + '<span>כרטיס NVIDIA</span><span>' + (g ? esc(g.name) + ' · ' + g.vram_gb + 'GB' : 'לא נמצא') + '</span>'

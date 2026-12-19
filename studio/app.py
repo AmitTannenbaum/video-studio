@@ -11,7 +11,7 @@ from flask import Flask, abort, jsonify, request, send_from_directory
 
 import atexit
 
-from . import ad, captions, comfy, edit, faceswap, ff, hw, setup_comfy
+from . import ad, captions, comfy, edit, faceswap, ff, hw, setup_comfy, setup_models
 from .jobs import Jobs
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -165,6 +165,18 @@ def workflow_delete(kind: str):
     return jsonify(ok=True)
 
 
+@app.post("/api/setup-models")
+def setup_models_start():
+    if any(j["kind"] == "models" and j["status"] in ("queued", "running") for j in jobs.list()):
+        return _err("ההורדה כבר רצה")
+    if not faceswap.missing_models(MODELS, False):
+        return _err("מודלי הפנים כבר מותקנים")
+
+    def fn(progress, cancel):
+        return setup_models.download(progress, cancel)
+    return jsonify(_public(jobs.add("models", "הורדת מודלי הפנים (כ-1.1GB, פעם אחת)", fn, "")))
+
+
 @app.post("/api/setup-comfy")
 def setup_start():
     st = _bundle_state()
@@ -208,7 +220,7 @@ def people():
     if not video:
         return _err("העלו סרטון קודם")
     if faceswap.missing_models(MODELS):
-        return _err("מודלי הפנים עוד לא הותקנו. הריצו install.bat")
+        return _err("מודלי הפנים עוד לא הותקנו. לחצו 'הורד את מודלי הפנים' בראש הלשונית")
     d = os.path.join(DATA, "people")
     os.makedirs(d, exist_ok=True)
     key = uuid.uuid4().hex[:8]
@@ -277,7 +289,7 @@ def job_create():
             title = "החלפת דמות מלאה (Wan)"
         else:
             if faceswap.missing_models(MODELS):
-                return _err("מודלי הפנים עוד לא הותקנו. הריצו install.bat")
+                return _err("מודלי הפנים עוד לא הותקנו. לחצו 'הורד את מודלי הפנים' בראש הלשונית")
             target, temb = o.get("target") or "largest", None
             if target == "person":
                 ppl = _people.get(o.get("video")) or []

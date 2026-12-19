@@ -1,0 +1,181 @@
+"""Smoke tests: python tests/test_studio.py  (prints ALL PASS).
+Face tests run only when the models are installed (install.bat)."""
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+TMP = tempfile.mkdtemp(prefix="studio-test-")
+os.environ["STUDIO_DATA"] = os.path.join(TMP, "data")
+os.environ["STUDIO_WORKFLOWS"] = os.path.join(TMP, "flows")
+os.environ.setdefault("STUDIO_MODELS", os.path.join(ROOT, "models"))
+
+from studio import ad, comfy, edit, faceswap, ff  # noqa: E402
+
+VID = os.path.join(TMP, "in.mp4")
+subprocess.run([ff.exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25",
+                "-f", "lavfi", "-i", "sine=frequency=300", "-t", "4", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-shortest", VID], check=True)
+fails = []
+
+
+def check(name, cond, info=""):
+    print(("  ok   " if cond else "  FAIL ") + name + (f"  ({info})" if info and not cond else ""))
+    if not cond:
+        fails.append(name)
+
+
+# ---- ffmpeg helpers / editor / ad ----------------------------------------
+info = ff.probe(VID)
+check("probe", info["width"] == 640 and info["height"] == 360 and info["has_audio"] and 3.5 < info["duration"] < 4.5, info)
+out = os.path.join(TMP, "edit.mp4")
+edit.edit_video(VID, out, {"start": 0.5, "end": 3.5, "aspect": "9:16", "fit": "blur", "speed": 1.5, "look": "vivid",
+                           "caption": "כיתוב בעברית", "audio": "keep", "quality": 720})
+o = ff.probe(out)
+check("edit 9:16 + speed", (o["width"], o["height"]) == (720, 1280) and abs(o["duration"] - 2.0) < 0.2 and o["has_audio"], o)
+edit.edit_video(VID, out, {"audio": "mute", "aspect": "orig"})
+check("edit mute", not ff.probe(out)["has_audio"])
+try:
+    edit.edit_video(VID, out, {"start": 3.9, "end": 3.95})
+    check("edit rejects tiny trim", False)
+except RuntimeError:
+    check("edit rejects tiny trim", True)
+
+pl = ad.plan({"duration": 15, "screenshots": ["a", "b"]}, 30)
+check("ad plan sums to duration", abs(pl["total"] - 15) < 1e-6 and pl["s"] > 0, pl)
+pl = ad.plan({"duration": 15}, 2.0)
+check("ad plan shortens for a short clip", pl["v"] <= 2.0 and pl["total"] < 15, pl)
+out = os.path.join(TMP, "ad.mp4")
+r = ad.build_ad(VID, out, {"aspect": "1:1", "duration": 8, "app_name": "TestApp", "hook": "שאלה מעניינת?",
+                           "benefits": ["אחד", "שתיים"], "accent": "#ff0055", "store": "ios"})
+o = ff.probe(out)
+check("ad renders (shortened to the 4s clip)", (o["width"], o["height"]) == (1080, 1080) and o["has_audio"]
+      and abs(o["duration"] - r["duration"]) < 0.3 and r["duration"] < 8, (o, r))
+
+# ---- ComfyUI bridge against a fake local server ---------------------------
+WF = {"1": {"class_type": "VHS_LoadVideo", "inputs": {"video": "x.mp4"}, "_meta": {"title": "Load Video"}},
+      "2": {"class_type": "LoadImage", "inputs": {"image": "x.png"}, "_meta": {"title": "Reference image"}},
+      "3": {"class_type": "CLIPTextEncode", "inputs": {"text": "old"}, "_meta": {"title": "Positive"}},
+      "4": {"class_type": "CLIPTextEncode", "inputs": {"text": "bad"}, "_meta": {"title": "Negative Prompt"}},
+      "5": {"class_type": "KSampler", "inputs": {"seed": 1}},
+      "6": {"class_type": "VHS_VideoCombine", "inputs": {}}}
+got = {}
+
+
+class Fake(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _json(self, obj):
+        b = json.dumps(obj).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_GET(self):
+        if self.path == "/system_stats":
+            self._json({"devices": [{"name": "cuda:0 Fake RTX", "vram_total": 8 * 2 ** 30}]})
+        elif self.path.startswith("/history/"):
+            self._json({"p1": {"status": {"status_str": "success", "completed": True},
+                               "outputs": {"6": {"gifs": [{"filename": "res.mp4", "subfolder": "", "type": "output"}]}}}})
+        elif self.path.startswith("/view?"):
+            with open(os.path.join(TMP, "silent.mp4"), "rb") as f:
+                b = f.read()
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b)
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path == "/upload/image":
+            got.setdefault("uploads", []).append(len(body))
+            self._json({"name": f"up{len(got['uploads'])}.bin", "subfolder": ""})
+        elif self.path == "/prompt":
+            got["wf"] = json.loads(body)["prompt"]
+            self._json({"prompt_id": "p1"})
+
+
+subprocess.run([ff.exe(), "-y", "-loglevel", "error", "-i", VID, "-an", "-c", "copy", os.path.join(TMP, "silent.mp4")], check=True)
+srv = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+url = f"http://127.0.0.1:{srv.server_port}"
+wfp = os.path.join(TMP, "wf.json")
+with open(wfp, "w") as f:
+    json.dump(WF, f)
+img = os.path.join(TMP, "ref.png")
+ff.imwrite(img, __import__("numpy").zeros((64, 64, 3), "uint8"))
+check("comfy slots", comfy.slots(WF) == {"video": ("1", "video"), "image": ("2", "image"), "prompt": ("3", "text")}, comfy.slots(WF))
+out = os.path.join(TMP, "comfy.mp4")
+res = comfy.run(wfp, out, video=VID, image=img, prompt="new prompt", url=url)
+w = got["wf"]
+check("comfy fills inputs", w["1"]["inputs"]["video"] == "up1.bin" and w["2"]["inputs"]["image"] == "up2.bin"
+      and w["3"]["inputs"]["text"] == "new prompt" and w["4"]["inputs"]["text"] == "bad", w)
+check("comfy reseeds", w["5"]["inputs"]["seed"] != 1)
+check("comfy result gets the original sound back", ff.probe(out)["has_audio"] and res["device"] == "cuda:0 Fake RTX")
+for bad in ("http://example.com:8188", "https://127.0.0.1:8188", "http://192.168.1.5:8188"):
+    try:
+        comfy._local(bad)
+        check("comfy refuses non-local " + bad, False)
+    except comfy.ComfyError:
+        check("comfy refuses non-local " + bad, True)
+try:
+    comfy.check_workflow({"nodes": [], "links": []})
+    check("comfy explains UI-format export", False)
+except comfy.ComfyError as e:
+    check("comfy explains UI-format export", "Export (API)" in str(e))
+srv.shutdown()
+
+# ---- web app ------------------------------------------------------------
+from studio import app as webapp  # noqa: E402
+
+c = webapp.app.test_client()
+check("refuses foreign Host", c.get("/", headers={"Host": "evil.example"}).status_code == 403)
+check("refuses foreign Origin", c.post("/api/jobs", json={}, headers={"Origin": "http://evil.example"}).status_code == 403)
+with open(VID, "rb") as f:
+    up = c.post("/api/upload", data={"file": (io.BytesIO(f.read()), "clip.mp4")}).get_json()
+check("upload video", up.get("kind") == "video" and up["token"].startswith("u:"), up)
+check("rejects path tricks", webapp._path("u:../jobs.json") == "" and webapp._path("u:..\\x") == "")
+r = c.post("/api/jobs", json={"type": "edit", "video": up["token"], "aspect": "1:1", "end": 2})
+jid = r.get_json()["id"]
+for _ in range(120):
+    j = next(x for x in c.get("/api/jobs").get_json()["jobs"] if x["id"] == jid)
+    if j["status"] in ("done", "error"):
+        break
+    time.sleep(0.25)
+check("job runs to done", j["status"] == "done" and j.get("url"), j)
+check("result is served", c.get(j["url"]).status_code == 200)
+png = io.BytesIO(__import__("cv2").imencode(".png", __import__("numpy").zeros((8, 8, 3), "uint8"))[1].tobytes())
+im = c.post("/api/upload", data={"file": (png, "face.png")}).get_json()
+r = c.post("/api/jobs", json={"type": "swap", "video": up["token"], "images": [im["token"]]})
+check("swap needs consent", r.status_code == 400 and "זכות" in r.get_json()["error"], r.get_json())
+check("ad needs app name", c.post("/api/jobs", json={"type": "ad", "video": up["token"]}).status_code == 400)
+
+# ---- faces (only with models) ------------------------------------------
+if not faceswap.missing_models(os.environ["STUDIO_MODELS"]):
+    import cv2
+    import numpy as np
+    eng = faceswap.engine(os.environ["STUDIO_MODELS"])
+    blank = np.full((480, 640, 3), 128, np.uint8)
+    check("no faces in a blank frame", eng.detect(blank) == [])
+    try:
+        eng.identity([blank])
+        check("identity explains a faceless photo", False)
+    except RuntimeError:
+        check("identity explains a faceless photo", True)
+    src = np.random.default_rng(0).normal(size=(5, 2)).astype(np.float32) * 30 + 100
+    M = np.array([[1.3, -0.4, 12], [0.4, 1.3, -7]], np.float32)
+    dst = src @ M[:, :2].T + M[:, 2]
+    check("umeyama recovers a similarity", np.allclose(faceswap.umeyama(src, dst), M, atol=1e-3))
+else:
+    print("  skip face tests (models not installed)")
+
+print("ALL PASS" if not fails else f"{len(fails)} FAILED: {fails}")
+sys.exit(1 if fails else 0)

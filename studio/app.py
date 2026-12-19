@@ -1,0 +1,349 @@
+"""The local web app: http://127.0.0.1:7860 - never listens on the network."""
+import json
+import os
+import re
+import threading
+import time
+import uuid
+import webbrowser
+
+from flask import Flask, abort, jsonify, request, send_from_directory
+
+from . import ad, comfy, edit, faceswap, ff, hw
+from .jobs import Jobs
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA = os.environ.get("STUDIO_DATA") or os.path.join(ROOT, "data")
+MODELS = os.environ.get("STUDIO_MODELS") or os.path.join(ROOT, "models")
+FLOWS = os.environ.get("STUDIO_WORKFLOWS") or os.path.join(ROOT, "workflows")
+UP, OUT = os.path.join(DATA, "uploads"), os.path.join(DATA, "outputs")
+for d in (UP, OUT, MODELS, FLOWS):
+    os.makedirs(d, exist_ok=True)
+
+VIDEO = (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi")
+IMAGE = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
+AUDIO = (".mp3", ".m4a", ".wav", ".aac", ".ogg")
+FLOW_KINDS = {"character": "character_replace.json", "edit": "video_edit.json"}
+
+app = Flask(__name__, static_folder=os.path.join(os.path.dirname(__file__), "static"), static_url_path="/static")
+app.config["MAX_CONTENT_LENGTH"] = 4 * 1024 ** 3
+jobs = Jobs(os.path.join(DATA, "jobs.json"))
+_people: dict[str, list] = {}
+_settings_path = os.path.join(DATA, "settings.json")
+
+
+def _settings() -> dict:
+    try:
+        with open(_settings_path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+@app.before_request
+def _local_only():
+    """Only this computer's browser may talk to the app (blocks other sites
+    and DNS-rebinding tricks from reaching a localhost server)."""
+    host = (request.host or "").split(":")[0]
+    if host not in ("127.0.0.1", "localhost"):
+        abort(403)
+    origin = request.headers.get("Origin")
+    if origin and request.method != "GET" and not re.fullmatch(r"https?://(127\.0\.0\.1|localhost)(:\d+)?", origin):
+        abort(403)
+
+
+@app.errorhandler(413)
+def _too_big(e):
+    return jsonify(error="הקובץ גדול מדי (עד 4GB)"), 413
+
+
+def _err(msg: str, code: int = 400):
+    return jsonify(error=msg), code
+
+
+def _path(token: str, exts: tuple = ()) -> str:
+    """'u:<file>' (upload) or 'o:<file>' (earlier result) -> a real path inside our folders."""
+    m = re.fullmatch(r"([uo]):([A-Za-z0-9_.-]+)", str(token or ""))
+    if not m:
+        return ""
+    p = os.path.join(UP if m.group(1) == "u" else OUT, os.path.basename(m.group(2)))
+    if not os.path.isfile(p) or (exts and not p.lower().endswith(exts)):
+        return ""
+    return p
+
+
+@app.get("/")
+def index():
+    return send_from_directory(app.static_folder, "index.html", max_age=0)
+
+
+@app.get("/media/<kind>/<name>")
+def media(kind: str, name: str):
+    if kind not in ("u", "o", "p"):
+        abort(404)
+    base = {"u": UP, "o": OUT, "p": os.path.join(DATA, "people")}[kind]
+    return send_from_directory(base, os.path.basename(name), conditional=True,
+                               as_attachment=request.args.get("dl") == "1")
+
+
+def _flow_state(kind: str) -> dict:
+    p = os.path.join(FLOWS, FLOW_KINDS[kind])
+    if not os.path.exists(p):
+        return {"ready": False}
+    try:
+        sl = comfy.slots(comfy.load_workflow(p))
+        return {"ready": True, "video": bool(sl["video"]), "image": bool(sl["image"]), "prompt": bool(sl["prompt"])}
+    except comfy.ComfyError as e:
+        return {"ready": False, "error": str(e)}
+
+
+@app.get("/api/status")
+def status():
+    return jsonify(hw=hw.summary(), comfy=comfy.find(_settings().get("comfy_url", "")),
+                   comfy_url=_settings().get("comfy_url", ""),
+                   models_missing=faceswap.missing_models(MODELS),
+                   extras_missing=[m for m in faceswap.missing_models(MODELS, False)
+                                   if m not in faceswap.missing_models(MODELS)],
+                   workflows={k: _flow_state(k) for k in FLOW_KINDS})
+
+
+@app.post("/api/settings")
+def settings_save():
+    url = (request.get_json(silent=True) or {}).get("comfy_url", "").strip()
+    if url:
+        try:
+            url = comfy._local(url)
+        except comfy.ComfyError as e:
+            return _err(str(e))
+    with open(_settings_path, "w", encoding="utf-8") as f:
+        json.dump({"comfy_url": url}, f)
+    return jsonify(ok=True, comfy=comfy.find(url))
+
+
+@app.post("/api/workflow/<kind>")
+def workflow_save(kind: str):
+    if kind not in FLOW_KINDS:
+        abort(404)
+    f = request.files.get("file")
+    if not f:
+        return _err("לא נבחר קובץ")
+    try:
+        wf = json.loads(f.read().decode("utf-8-sig"))
+        comfy.check_workflow(wf)
+    except comfy.ComfyError as e:
+        return _err(str(e))
+    except Exception:
+        return _err("הקובץ אינו JSON תקין")
+    sl = comfy.slots(wf)
+    if not sl["video"]:
+        return _err("ב-workflow אין צומת טעינת וידאו (Load Video), אז אי אפשר להזין לו את הסרטון")
+    if kind == "character" and not sl["image"]:
+        return _err("ב-workflow אין צומת Load Image לתמונת הדמות החדשה")
+    with open(os.path.join(FLOWS, FLOW_KINDS[kind]), "w", encoding="utf-8") as out:
+        json.dump(wf, out, ensure_ascii=False, indent=1)
+    return jsonify(ok=True, state=_flow_state(kind))
+
+
+@app.delete("/api/workflow/<kind>")
+def workflow_delete(kind: str):
+    if kind not in FLOW_KINDS:
+        abort(404)
+    p = os.path.join(FLOWS, FLOW_KINDS[kind])
+    if os.path.exists(p):
+        os.remove(p)
+    return jsonify(ok=True)
+
+
+@app.post("/api/upload")
+def upload():
+    f = request.files.get("file")
+    if not f or not f.filename:
+        return _err("לא נבחר קובץ")
+    ext = os.path.splitext(f.filename)[1].lower()
+    kind = "video" if ext in VIDEO else "image" if ext in IMAGE else "audio" if ext in AUDIO else ""
+    if not kind:
+        return _err("סוג קובץ לא נתמך: " + ext)
+    name = uuid.uuid4().hex[:16] + ext
+    path = os.path.join(UP, name)
+    f.save(path)
+    info = {}
+    if kind == "video":
+        info = ff.probe(path)
+        if not info["has_video"]:
+            os.remove(path)
+            return _err("לא הצלחתי לקרוא את הסרטון הזה")
+    return jsonify(token="u:" + name, url="/media/u/" + name, kind=kind, name=f.filename, info=info)
+
+
+@app.post("/api/people")
+def people():
+    """Who appears in the video, so the user can pick the one to replace."""
+    token = (request.get_json(silent=True) or {}).get("video")
+    video = _path(token, VIDEO)
+    if not video:
+        return _err("העלו סרטון קודם")
+    if faceswap.missing_models(MODELS):
+        return _err("מודלי הפנים עוד לא הותקנו. הריצו install.bat")
+    d = os.path.join(DATA, "people")
+    os.makedirs(d, exist_ok=True)
+    key = uuid.uuid4().hex[:8]
+    sub = os.path.join(d, key)
+    os.makedirs(sub)
+    try:
+        found = faceswap.find_people(MODELS, video, sub)
+    except Exception as e:
+        return _err(f"זיהוי הפנים נכשל: {e}", 500)
+    for p in found:                        # flat names, so /media/p/<name> can serve them
+        new = f"{key}_{p['thumb']}"
+        os.replace(os.path.join(sub, p["thumb"]), os.path.join(d, new))
+        p["thumb"] = "/media/p/" + new
+    os.rmdir(sub)
+    _people[token] = found
+    return jsonify(people=[{"id": p["id"], "thumb": p["thumb"], "count": p["count"]} for p in found])
+
+
+def _out_name(kind: str) -> str:
+    return f"{kind}_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:4]}.mp4"
+
+
+def _finish(out: str, res: dict) -> dict:
+    """Poster frame + basic facts for the library."""
+    info = ff.probe(out)
+    thumb = out[:-4] + ".jpg"
+    ff.grab_frame(out, min(1.0, info["duration"] / 2), thumb, 640)
+    return dict(res or {}, width=info["width"], height=info["height"], duration=round(info["duration"], 2))
+
+
+@app.post("/api/jobs")
+def job_create():
+    o = request.get_json(silent=True) or {}
+    kind = o.get("type")
+    video = _path(o.get("video"), VIDEO)
+    if not video:
+        return _err("העלו סרטון קודם")
+    name = _out_name(kind if kind in ("swap", "edit", "ad") else "x")
+    out = os.path.join(OUT, name)
+
+    if kind == "swap":
+        refs = [p for p in (_path(t, IMAGE) for t in (o.get("images") or [])[:6]) if p]
+        if not refs:
+            return _err("העלו תמונה של הדמות החדשה")
+        if not o.get("consent"):
+            return _err("יש לאשר שיש לכם זכות להשתמש בסרטון ובדמות")
+        if o.get("engine") == "wan":
+            flow = os.path.join(FLOWS, FLOW_KINDS["character"])
+            if not os.path.exists(flow):
+                return _err("עוד לא נטען workflow להחלפת דמות מלאה. ראו לשונית 'מנוע והגדרות'.")
+            if not comfy.find(_settings().get("comfy_url", "")):
+                return _err("ComfyUI לא רץ במחשב. הפעילו אותו ונסו שוב.")
+            prompt, url = (o.get("prompt") or "").strip(), _settings().get("comfy_url", "")
+
+            def fn(progress, cancel):
+                return _finish(out, comfy.run(flow, out, video=video, image=refs[0], prompt=prompt, url=url,
+                                              progress=progress, cancel=cancel))
+            title = "החלפת דמות מלאה (Wan)"
+        else:
+            if faceswap.missing_models(MODELS):
+                return _err("מודלי הפנים עוד לא הותקנו. הריצו install.bat")
+            target, temb = o.get("target") or "largest", None
+            if target == "person":
+                ppl = _people.get(o.get("video")) or []
+                hit = next((p for p in ppl if p["id"] == o.get("person")), None)
+                if not hit:
+                    return _err("בחרו את האדם להחלפה מתוך הרשימה")
+                temb = hit["embedding"]
+            enhance = 0.85 if o.get("enhance") else 0.0
+            if enhance and "gfpgan_1.4.onnx" in faceswap.missing_models(MODELS, False):
+                enhance = 0.0
+            side = int(o.get("max_side") or 1920)
+
+            def fn(progress, cancel):
+                return _finish(out, faceswap.swap_video(
+                    MODELS, video, refs, out, target=target, target_embedding=temb, enhance=enhance,
+                    occlusion=o.get("occlusion", True) is not False, max_side=side,
+                    progress=progress, cancel=cancel))
+            title = "החלפת פנים"
+
+    elif kind == "edit":
+        opts = {k: o.get(k) for k in ("start", "end", "aspect", "fit", "speed", "mirror", "look", "audio",
+                                      "volume", "caption", "caption_pos", "quality", "stabilize")}
+        opts["music"] = _path(o.get("music"), AUDIO + VIDEO)
+        prompt = (o.get("prompt") or "").strip()
+        if o.get("engine") == "ai":
+            flow = os.path.join(FLOWS, FLOW_KINDS["edit"])
+            if not prompt:
+                return _err("כתבו מה לשנות בסרטון")
+            if not os.path.exists(flow):
+                return _err("עוד לא נטען workflow לעריכה בעזרת AI. ראו לשונית 'מנוע והגדרות'.")
+            if not comfy.find(_settings().get("comfy_url", "")):
+                return _err("ComfyUI לא רץ במחשב. הפעילו אותו ונסו שוב.")
+            url, img = _settings().get("comfy_url", ""), _path(o.get("image"), IMAGE)
+
+            def fn(progress, cancel):
+                return _finish(out, comfy.run(flow, out, video=video, image=img, prompt=prompt, url=url,
+                                              progress=progress, cancel=cancel))
+            title = "עריכת AI: " + prompt[:40]
+        else:
+            def fn(progress, cancel):
+                return _finish(out, edit.edit_video(video, out, opts, progress, cancel))
+            title = "עריכת סרטון"
+
+    elif kind == "ad":
+        if not (o.get("app_name") or "").strip():
+            return _err("כתבו את שם האפליקציה")
+        opts = {k: o.get(k) for k in ("aspect", "duration", "start", "app_name", "hook", "benefits", "cta",
+                                      "tagline", "store", "accent", "fit", "audio", "volume")}
+        opts["icon"] = _path(o.get("icon"), IMAGE)
+        opts["screenshots"] = [p for p in (_path(t, IMAGE) for t in (o.get("screenshots") or [])[:5]) if p]
+        opts["music"] = _path(o.get("music"), AUDIO + VIDEO)
+
+        def fn(progress, cancel):
+            return _finish(out, ad.build_ad(video, out, opts, progress, cancel))
+        title = "פרסומת: " + opts["app_name"].strip()[:40]
+    else:
+        return _err("סוג משימה לא מוכר")
+
+    return jsonify(_public(jobs.add(kind, title, fn, name)))
+
+
+def _public(j: dict) -> dict:
+    d = {k: j.get(k) for k in ("id", "kind", "title", "status", "progress", "message", "created", "error",
+                               "result", "seconds")}
+    if j["status"] == "done" and os.path.exists(os.path.join(OUT, j["output"])):
+        d.update(token="o:" + j["output"], url="/media/o/" + j["output"],
+                 thumb="/media/o/" + j["output"][:-4] + ".jpg")
+    return d
+
+
+@app.get("/api/jobs")
+def job_list():
+    return jsonify(jobs=[_public(j) for j in jobs.list()])
+
+
+@app.post("/api/jobs/<jid>/cancel")
+def job_cancel(jid: str):
+    return jsonify(ok=jobs.cancel(jid))
+
+
+@app.delete("/api/jobs/<jid>")
+def job_delete(jid: str):
+    j = jobs.remove(jid)
+    if not j:
+        return _err("אי אפשר למחוק משימה שרצה עכשיו")
+    for p in (os.path.join(OUT, j["output"]), os.path.join(OUT, j["output"][:-4] + ".jpg")):
+        if os.path.exists(p):
+            os.remove(p)
+    return jsonify(ok=True)
+
+
+def main():
+    port = int(os.environ.get("STUDIO_PORT") or 7860)
+    url = f"http://127.0.0.1:{port}"
+    print(f"\n  Video Studio is running:  {url}\n  (close this window to stop)\n")
+    if not os.environ.get("STUDIO_NO_BROWSER"):
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    app.run(host="127.0.0.1", port=port, threaded=True, debug=False)
+
+
+if __name__ == "__main__":
+    main()

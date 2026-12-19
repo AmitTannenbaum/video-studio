@@ -1,0 +1,9 @@
+flask>=3.0
+numpy>=1.26
+opencv-python-headless>=4.9
+pillow>=10.3
+onnx>=1.16
+python-bidi>=0.4.2
+imageio-ffmpeg>=0.5
+# onnxruntime is installed by install.bat: onnxruntime-directml on Windows
+# (any DirectX 12 GPU: NVIDIA, Intel, AMD), plain onnxruntime elsewhere.

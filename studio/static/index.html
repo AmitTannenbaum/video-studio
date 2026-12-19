@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>סטודיו וידאו מקומי</title>
+<style>
+:root{--bg:#0e0f13;--panel:#171920;--panel2:#1e212b;--line:#2a2e3a;--txt:#eceef4;--mut:#9aa1b2;--acc:#7c5cff;--acc2:#a48bff;--ok:#3ecf8e;--bad:#ff6b6b;--warn:#f5b74f;--r:14px}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.5 "Segoe UI",Heebo,Arial,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line);background:#12131a;position:sticky;top:0;z-index:5}
+.brand{font-weight:800;font-size:18px;display:flex;align-items:center;gap:10px}
+.brand i{width:28px;height:28px;border-radius:9px;background:linear-gradient(135deg,var(--acc),#ff7ac3);display:inline-block}
+.pill{margin-inline-start:auto;font-size:13px;color:var(--mut);background:var(--panel);border:1px solid var(--line);border-radius:99px;padding:5px 12px;display:flex;gap:8px;align-items:center}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.dot.w{background:var(--warn)}
+nav{display:flex;gap:6px;padding:12px 22px 0;flex-wrap:wrap}
+nav button{background:none;border:1px solid transparent;border-radius:11px 11px 0 0;padding:9px 16px;color:var(--mut);cursor:pointer;font-weight:600}
+nav button.on{background:var(--panel);border-color:var(--line);border-bottom-color:var(--panel);color:var(--txt)}
+.wrap{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(300px,.75fr);gap:18px;padding:0 22px 40px;align-items:start}
+@media(max-width:980px){.wrap{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:18px}
+.tab{display:none}.tab.on{display:block}
+h2{margin:0 0 4px;font-size:19px}
+.sub{color:var(--mut);margin:0 0 16px;font-size:14px}
+h3{font-size:14px;margin:18px 0 8px;color:var(--mut);font-weight:700;letter-spacing:.2px}
+label{display:block;font-size:13px;color:var(--mut);margin:0 0 5px}
+input[type=text],input[type=number],select,textarea{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 11px;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--acc)}
+textarea{resize:vertical;min-height:70px}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.g2{display:grid;gap:12px;grid-template-columns:1fr 1fr}
+@media(max-width:620px){.g2{grid-template-columns:1fr}}
+.drop{border:1.5px dashed #3a4052;border-radius:var(--r);padding:18px;text-align:center;cursor:pointer;background:var(--panel2);transition:.15s;position:relative;min-height:120px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+.drop:hover,.drop.over{border-color:var(--acc);background:#22263a}
+.drop b{font-size:15px}.drop small{color:var(--mut)}
+.drop video,.drop img.one{max-width:100%;max-height:260px;border-radius:10px;display:block}
+.drop .bar{position:absolute;inset-inline:0;bottom:0;height:4px;background:var(--acc);width:0;border-radius:0 0 var(--r) var(--r)}
+.thumbs{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.thumbs img{width:74px;height:74px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
+.thumbs.tall img{height:120px;width:58px}
+.x{font-size:12px;color:var(--mut);text-decoration:underline;cursor:pointer;background:none;border:0;padding:0}
+.seg{display:flex;gap:8px;flex-wrap:wrap}
+.seg label{margin:0;cursor:pointer}
+.seg input{position:absolute;opacity:0}
+.seg span{display:block;border:1px solid var(--line);background:var(--panel2);border-radius:10px;padding:8px 13px;color:var(--txt);font-size:14px}
+.seg input:checked+span{border-color:var(--acc);background:#2a2550;color:#fff}
+.seg input:disabled+span{opacity:.45;cursor:not-allowed}
+.opt{border:1px solid var(--line);background:var(--panel2);border-radius:12px;padding:12px 14px;cursor:pointer;display:block;margin:0 0 8px;color:var(--txt)}
+.opt.on{border-color:var(--acc);background:#231f43}
+.opt.dis{opacity:.6}
+.opt b{display:block;font-size:15px}.opt small{color:var(--mut);font-size:13px}
+.opt input{display:none}
+.chk{display:flex;gap:9px;align-items:flex-start;color:var(--txt);font-size:14px;margin:8px 0;cursor:pointer}
+.chk input{margin-top:4px;accent-color:var(--acc)}
+.people{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+.people button{background:var(--panel2);border:2px solid var(--line);border-radius:14px;padding:4px;cursor:pointer;width:86px}
+.people button.on{border-color:var(--acc)}
+.people img{width:74px;height:74px;border-radius:10px;display:block;object-fit:cover}
+.people span{font-size:12px;color:var(--mut)}
+.go{background:linear-gradient(135deg,var(--acc),#9a6bff);border:0;border-radius:12px;padding:12px 22px;font-weight:800;font-size:16px;color:#fff;cursor:pointer;margin-top:16px}
+.go:disabled{opacity:.5;cursor:wait}
+.btn{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:6px 11px;cursor:pointer;font-size:13px;text-decoration:none;color:var(--txt);display:inline-block}
+.btn:hover{border-color:var(--acc)}
+.btn.red:hover{border-color:var(--bad);color:var(--bad)}
+.note{font-size:13px;color:var(--mut);background:var(--panel2);border-radius:10px;padding:10px 12px;margin-top:10px;border-inline-start:3px solid var(--acc)}
+.note.w{border-color:var(--warn)}
+.msg{margin-top:12px;font-size:14px;color:var(--bad);min-height:20px}
+.job{border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;background:var(--panel2)}
+.job .t{display:flex;justify-content:space-between;gap:8px;font-weight:700;font-size:14px}
+.job .s{font-size:12px;color:var(--mut);margin-top:2px}
+.job .s.err{color:var(--bad)}
+.prog{height:6px;background:#2b3040;border-radius:9px;overflow:hidden;margin:9px 0 4px}
+.prog i{display:block;height:100%;background:linear-gradient(90deg,var(--acc),#ff7ac3);width:0;transition:width .4s}
+.job video{width:100%;max-height:380px;border-radius:10px;margin:9px 0;background:#000}
+.acts{display:flex;gap:6px;flex-wrap:wrap}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:14px}
+.kv span:nth-child(odd){color:var(--mut)}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+ol{padding-inline-start:20px;margin:8px 0;color:var(--txt);font-size:14px}
+ol li{margin-bottom:5px}
+code{background:#262a38;border-radius:6px;padding:1px 6px;font-size:13px;direction:ltr;display:inline-block}
+.empty{color:var(--mut);text-align:center;padding:26px 8px;font-size:14px}
+.hide{display:none!important}
+input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);border:1px solid var(--line);border-radius:10px}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><i></i>סטודיו וידאו מקומי</div>
+  <div class="pill"><span class="dot" id="st-dot"></span><span id="st-txt">בודק את המחשב...</span></div>
+</header>
+<nav id="nav">
+  <button data-tab="swap" class="on">החלפת דמות</button>
+  <button data-tab="edit">עריכת סרטון</button>
+  <button data-tab="ad">פרסומת לאפליקציה</button>
+  <button data-tab="engine">מנוע והגדרות</button>
+</nav>
+<div class="wrap">
+<div class="card">
+
+<!-- ================= swap ================= -->
+<section class="tab on" id="tab-swap">
+  <h2>החלפת דמות בסרטון</h2>
+  <p class="sub">העלו סרטון ותמונה של הדמות החדשה. ההחלפה נעשית פריים אחרי פריים, על המחשב הזה בלבד.</p>
+  <div class="g2">
+    <div><label>הסרטון</label><div class="drop" id="d-swap-video"></div></div>
+    <div><label>הדמות החדשה (תמונה ברורה של הפנים; אפשר כמה תמונות)</label><div class="drop" id="d-swap-img"></div></div>
+  </div>
+  <h3>שיטת ההחלפה</h3>
+  <label class="opt on" id="eng-face"><input type="radio" name="engine" value="face" checked>
+    <b>החלפת פנים</b><small>מחליף את הפנים בכל פריים ושומר על הגוף, התנועה, הבגדים והרקע. רץ על כל מחשב.</small></label>
+  <label class="opt" id="eng-wan"><input type="radio" name="engine" value="wan">
+    <b>החלפת דמות מלאה (Wan 2.2 Animate)</b><small id="eng-wan-note">גוף, שיער ובגדים. דורש כרטיס NVIDIA ו-ComfyUI מותקן.</small></label>
+
+  <div id="face-opts">
+    <h3>את מי להחליף?</h3>
+    <div class="seg" id="target">
+      <label><input type="radio" name="target" value="largest" checked><span>הדמות הראשית</span></label>
+      <label><input type="radio" name="target" value="all"><span>כל הפנים בסרטון</span></label>
+      <label><input type="radio" name="target" value="person"><span>לבחור אדם מסוים</span></label>
+    </div>
+    <div id="people-box" class="hide">
+      <button class="btn" id="btn-people" style="margin-top:10px">זהה את האנשים בסרטון</button>
+      <div class="people" id="people"></div>
+    </div>
+    <h3>איכות</h3>
+    <label class="chk"><input type="checkbox" id="swap-enh"><span>חידוד הפנים (GFPGAN). מומלץ לצילומי תקריב; מאט את העיבוד פי 2 עד 3.</span></label>
+    <label class="chk"><input type="checkbox" id="swap-occ" checked><span>לשמור ידיים, מיקרופון או שיער שמסתירים את הפנים</span></label>
+    <div class="grid"><div><label>רזולוציה מרבית</label>
+      <select id="swap-side"><option value="1920">Full HD (1920)</option><option value="1280">HD (1280), מהיר יותר</option><option value="3840">4K (3840)</option></select></div></div>
+  </div>
+  <div id="wan-opts" class="hide">
+    <h3>תיאור (לא חובה)</h3>
+    <textarea id="swap-prompt" dir="auto" placeholder="A woman walking on the beach, natural lighting"></textarea>
+    <div class="note">המודל רץ ב-ComfyUI במחשב הזה, לפי ה-workflow שטענתם בלשונית "מנוע והגדרות". אורך ורזולוציה נקבעים שם.</div>
+  </div>
+  <label class="chk" style="margin-top:16px"><input type="checkbox" id="swap-consent"><span>יש לי זכות להשתמש בסרטון ובדמות, והאנשים המופיעים הסכימו לשימוש.</span></label>
+  <button class="go" id="go-swap">החלף דמות</button>
+  <div class="msg" id="msg-swap"></div>
+</section>
+
+<!-- ================= edit ================= -->
+<section class="tab" id="tab-edit">
+  <h2>עריכת סרטון</h2>
+  <p class="sub">חיתוך, שינוי פורמט, מהירות, מראה, פסקול וכיתוב. אפשר לערוך גם תוצאה של החלפת דמות.</p>
+  <label>הסרטון</label><div class="drop" id="d-edit-video"></div>
+  <div class="seg" style="margin-top:14px" id="edit-mode">
+    <label><input type="radio" name="emode" value="classic" checked><span>עריכה רגילה</span></label>
+    <label><input type="radio" name="emode" value="ai"><span>שינוי לפי תיאור (AI מקומי)</span></label>
+  </div>
+  <div id="edit-classic">
+    <h3>חיתוך</h3>
+    <div class="grid">
+      <div><label>התחלה (שניות)</label><input type="number" id="e-start" min="0" step="0.1" value="0"></div>
+      <div><label>סיום (שניות, ריק = עד הסוף)</label><input type="number" id="e-end" min="0" step="0.1"></div>
+      <div><label>מהירות</label><select id="e-speed"><option value="0.5">0.5x איטי</option><option value="0.75">0.75x</option><option value="1" selected>רגילה</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x מהיר</option></select></div>
+    </div>
+    <h3>פורמט</h3>
+    <div class="grid">
+      <div><label>יחס תמונה</label><select id="e-aspect"><option value="orig">כמו המקור</option><option value="9:16">9:16 (טיקטוק / רילס / שורטס)</option><option value="1:1">1:1 (ריבוע)</option><option value="4:5">4:5 (פיד אינסטגרם)</option><option value="16:9">16:9 (יוטיוב)</option></select></div>
+      <div><label>התאמה לפורמט</label><select id="e-fit"><option value="crop">חיתוך למילוי</option><option value="blur">כל התמונה על רקע מטושטש</option></select></div>
+      <div><label>איכות</label><select id="e-quality"><option value="1080">1080p</option><option value="720">720p</option></select></div>
+    </div>
+    <h3>מראה</h3>
+    <div class="grid">
+      <div><label>סגנון צבע</label><select id="e-look"><option value="">ללא שינוי</option><option value="vivid">צבעים חיים</option><option value="bright">בהיר</option><option value="warm">חם</option><option value="cool">קר</option><option value="cinema">קולנועי</option><option value="vintage">וינטג'</option><option value="bw">שחור לבן</option></select></div>
+      <div style="align-self:end"><label class="chk"><input type="checkbox" id="e-mirror"><span>תמונת ראי</span></label></div>
+      <div style="align-self:end"><label class="chk"><input type="checkbox" id="e-stab"><span>ייצוב רעידות</span></label></div>
+    </div>
+    <h3>כיתוב</h3>
+    <div class="g2">
+      <div><label>טקסט על הסרטון</label><input type="text" id="e-caption" dir="auto"></div>
+      <div><label>מיקום</label><select id="e-cpos"><option value="bottom">למטה</option><option value="top">למעלה</option><option value="middle">באמצע</option></select></div>
+    </div>
+    <h3>סאונד</h3>
+    <div class="grid">
+      <div><label>פסקול</label><select id="e-audio"><option value="keep">הסאונד המקורי</option><option value="mute">ללא סאונד</option><option value="replace">מוזיקה משלי</option></select></div>
+      <div><label>עוצמה</label><select id="e-vol"><option value="1">רגילה</option><option value="0.5">חצי</option><option value="1.5">מוגברת</option></select></div>
+    </div>
+    <div id="e-music-box" class="hide" style="margin-top:10px"><label>קובץ מוזיקה</label><div class="drop" id="d-edit-music" style="min-height:70px"></div></div>
+  </div>
+  <div id="edit-ai" class="hide">
+    <h3>מה לשנות?</h3>
+    <textarea id="e-prompt" dir="auto" placeholder="Change the background to a sunny beach, keep the person unchanged"></textarea>
+    <div style="margin-top:10px"><label>תמונת ייחוס (לא חובה)</label><div class="drop" id="d-edit-img" style="min-height:70px"></div></div>
+    <div class="note" id="edit-ai-note"></div>
+  </div>
+  <button class="go" id="go-edit">צור סרטון ערוך</button>
+  <div class="msg" id="msg-edit"></div>
+</section>
+
+<!-- ================= ad ================= -->
+<section class="tab" id="tab-ad">
+  <h2>פרסומת לאפליקציה</h2>
+  <p class="sub">הסרטון הופך לפרסומת: משפט פתיחה, יתרונות, מסכי האפליקציה בתוך טלפון, ומסך סיום עם אייקון וקריאה לפעולה.</p>
+  <label>הסרטון</label><div class="drop" id="d-ad-video"></div>
+  <h3>האפליקציה</h3>
+  <div class="g2">
+    <div><label>שם האפליקציה</label><input type="text" id="a-name" dir="auto"></div>
+    <div><label>סלוגן קצר</label><input type="text" id="a-tag" dir="auto"></div>
+  </div>
+  <div class="g2" style="margin-top:12px">
+    <div><label>אייקון</label><div class="drop" id="d-ad-icon" style="min-height:96px"></div></div>
+    <div><label>צילומי מסך מהאפליקציה (עד 5)</label><div class="drop" id="d-ad-shots" style="min-height:96px"></div></div>
+  </div>
+  <h3>המסר</h3>
+  <label>משפט פתיחה שעוצר את הגלילה</label><input type="text" id="a-hook" dir="auto" placeholder="נמאס לכם מ...?">
+  <label style="margin-top:12px">יתרונות (שורה לכל יתרון, עד 4)</label><textarea id="a-ben" dir="auto"></textarea>
+  <div class="grid" style="margin-top:12px">
+    <div><label>קריאה לפעולה</label><input type="text" id="a-cta" dir="auto" value="הורידו עכשיו"></div>
+    <div><label>חנות</label><select id="a-store"><option value="both">App Store + Google Play</option><option value="ios">App Store</option><option value="android">Google Play</option><option value="none">בלי</option></select></div>
+    <div><label>צבע מותג</label><input type="color" id="a-accent" value="#7c5cff"></div>
+  </div>
+  <h3>פורמט</h3>
+  <div class="grid">
+    <div><label>יחס תמונה</label><select id="a-aspect"><option value="9:16">9:16 (טיקטוק / רילס / שורטס)</option><option value="4:5">4:5 (פיד מטא)</option><option value="1:1">1:1 (ריבוע)</option><option value="16:9">16:9 (יוטיוב)</option></select></div>
+    <div><label>אורך</label><select id="a-dur"><option value="10">10 שניות</option><option value="15" selected>15 שניות</option><option value="20">20 שניות</option><option value="30">30 שניות</option></select></div>
+    <div><label>התחלה בסרטון (שניות)</label><input type="number" id="a-start" min="0" step="0.1" value="0"></div>
+    <div><label>התאמה לפורמט</label><select id="a-fit"><option value="crop">חיתוך למילוי</option><option value="blur">כל התמונה על רקע מטושטש</option></select></div>
+    <div><label>פסקול</label><select id="a-audio"><option value="keep">הסאונד המקורי</option><option value="replace">מוזיקה משלי</option><option value="mute">ללא סאונד</option></select></div>
+  </div>
+  <div id="a-music-box" class="hide" style="margin-top:10px"><label>קובץ מוזיקה</label><div class="drop" id="d-ad-music" style="min-height:70px"></div></div>
+  <button class="go" id="go-ad">צור פרסומת</button>
+  <div class="msg" id="msg-ad"></div>
+</section>
+
+<!-- ================= engine ================= -->
+<section class="tab" id="tab-engine">
+  <h2>מנוע והגדרות</h2>
+  <p class="sub">הכול רץ על המחשב הזה. שום סרטון או תמונה לא נשלחים לאינטרנט.</p>
+  <h3>המחשב</h3>
+  <div class="kv" id="hw"></div>
+  <h3>החלפת דמות מלאה ועריכה לפי תיאור (ComfyUI)</h3>
+  <div class="kv" id="comfy"></div>
+  <div class="g2" style="margin-top:10px">
+    <div><label>כתובת ComfyUI (ריק = זיהוי אוטומטי)</label><input type="text" id="comfy-url" dir="ltr" placeholder="http://127.0.0.1:8188"></div>
+    <div style="align-self:end"><button class="btn" id="comfy-save">שמור ובדוק</button></div>
+  </div>
+  <div class="g2" style="margin-top:14px">
+    <div><label>Workflow להחלפת דמות (Wan 2.2 Animate)</label><div class="drop" id="d-wf-character" style="min-height:80px"></div></div>
+    <div><label>Workflow לעריכה לפי תיאור (למשל Wan VACE)</label><div class="drop" id="d-wf-edit" style="min-height:80px"></div></div>
+  </div>
+  <div class="note">
+    <b>איך מפעילים החלפת דמות מלאה</b>
+    <ol>
+      <li>מתקינים את <b>ComfyUI Desktop</b> (דורש כרטיס NVIDIA עם 8GB ומעלה) ופותחים אותו.</li>
+      <li>ב-Templates בוחרים Video ואז <b>Wan2.2 Animate</b>. ComfyUI יציע להוריד את המודלים.</li>
+      <li>מריצים פעם אחת עם סרטון ותמונה לדוגמה, במצב Replace, ומוודאים שיוצא סרטון.</li>
+      <li>בתפריט: <b>Workflow, Export (API)</b>, וגוררים את קובץ ה-JSON לכאן.</li>
+    </ol>
+    מעכשיו התוכנה מזינה לבד את הסרטון והתמונה ומחזירה את התוצאה. פירוט מלא בקובץ <code>docs/WAN-SETUP.md</code>.
+  </div>
+</section>
+</div>
+
+<!-- ================= results ================= -->
+<aside class="card">
+  <h2>התוצאות שלי</h2>
+  <p class="sub">נשמרות בתיקייה <code>data/outputs</code></p>
+  <div id="jobs"><div class="empty">עוד אין תוצאות. העלו סרטון והתחילו.</div></div>
+</aside>
+</div>
+
+<script>
+var $ = function (id) { return document.getElementById(id); };
+var S = { 'swap-video': null, 'swap-img': [], 'edit-video': null, 'edit-music': null, 'edit-img': null,
+          'ad-video': null, 'ad-icon': null, 'ad-shots': [], 'ad-music': null, person: null, status: null };
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function api(method, url, body) {
+  return fetch(url, { method: method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined })
+    .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.error || ('שגיאה ' + r.status)); return j; }); });
+}
+function uploadFile(file, url, onProg) {
+  return new Promise(function (ok, bad) {
+    var x = new XMLHttpRequest(), fd = new FormData();
+    fd.append('file', file);
+    x.open('POST', url || '/api/upload');
+    x.upload.onprogress = function (e) { if (e.lengthComputable && onProg) onProg(e.loaded / e.total); };
+    x.onload = function () { var j = {}; try { j = JSON.parse(x.responseText); } catch (e) {} if (x.status < 300) ok(j); else bad(new Error(j.error || 'ההעלאה נכשלה')); };
+    x.onerror = function () { bad(new Error('ההעלאה נכשלה')); };
+    x.send(fd);
+  });
+}
+
+/* ---------- drop zones ---------- */
+var DROPS = {};
+function makeDrop(key, o) {
+  var el = $('d-' + key), inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = o.accept; inp.multiple = !!o.multi; inp.style.display = 'none';
+  document.body.appendChild(inp);
+  function render() {
+    var v = S[key], h = '';
+    if (o.kind === 'video' && v) h = '<video src="' + esc(v.url) + '" controls muted playsinline preload="metadata"></video><small>' + esc(v.name || '') + (v.info && v.info.duration ? ' · ' + v.info.duration.toFixed(1) + ' שנ\' · ' + v.info.width + 'x' + v.info.height : '') + '</small><button class="x">החלף סרטון</button>';
+    else if (o.multi && v && v.length) h = '<div class="thumbs' + (o.tall ? ' tall' : '') + '">' + v.map(function (f) { return '<img src="' + esc(f.url) + '">'; }).join('') + '</div><button class="x">נקה והעלה מחדש</button>';
+    else if (o.kind === 'image' && v && !o.multi) h = '<img class="one" src="' + esc(v.url) + '" style="max-height:110px"><button class="x">החלף</button>';
+    else if (v && !o.multi) h = '<b>' + esc(v.name) + '</b><button class="x">החלף</button>';
+    else h = '<b>' + esc(o.title) + '</b><small>' + esc(o.hint || 'גררו לכאן או לחצו לבחירה') + '</small>';
+    el.innerHTML = h + '<div class="bar"></div>';
+  }
+  function take(files) {
+    files = Array.prototype.slice.call(files || []);
+    if (!files.length) return;
+    if (o.multi) S[key] = [];
+    var bar = el.querySelector('.bar'), chain = Promise.resolve();
+    files.slice(0, o.multi ? (o.max || 5) : 1).forEach(function (f) {
+      chain = chain.then(function () {
+        return uploadFile(f, o.url, function (p) { bar.style.width = (p * 100) + '%'; }).then(function (j) {
+          if (o.url) { if (o.done) o.done(j); return; }
+          if (o.multi) S[key].push(j); else S[key] = j;
+        });
+      });
+    });
+    chain.then(function () { render(); if (o.change) o.change(); }).catch(function (e) { render(); alert(e.message); });
+  }
+  el.addEventListener('click', function (e) { if (e.target.tagName === 'VIDEO') return; inp.value = ''; inp.click(); });
+  inp.addEventListener('change', function () { take(inp.files); });
+  ['dragover', 'dragenter'].forEach(function (n) { el.addEventListener(n, function (e) { e.preventDefault(); el.classList.add('over'); }); });
+  ['dragleave', 'drop'].forEach(function (n) { el.addEventListener(n, function (e) { e.preventDefault(); el.classList.remove('over'); }); });
+  el.addEventListener('drop', function (e) { take(e.dataTransfer.files); });
+  DROPS[key] = render; render();
+}
+var VID = 'video/*,.mp4,.mov,.m4v,.webm,.mkv,.avi', IMG = 'image/png,image/jpeg,image/webp', AUD = 'audio/*,.mp3,.m4a,.wav';
+makeDrop('swap-video', { kind: 'video', accept: VID, title: 'העלו סרטון', change: resetPeople });
+makeDrop('swap-img', { kind: 'image', accept: IMG, multi: true, max: 4, title: 'העלו תמונת דמות', hint: 'פנים גלויות, תאורה טובה, מבט למצלמה' });
+makeDrop('edit-video', { kind: 'video', accept: VID, title: 'העלו סרטון' });
+makeDrop('edit-music', { kind: 'audio', accept: AUD, title: 'העלו מוזיקה' });
+makeDrop('edit-img', { kind: 'image', accept: IMG, title: 'העלו תמונה' });
+makeDrop('ad-video', { kind: 'video', accept: VID, title: 'העלו סרטון' });
+makeDrop('ad-icon', { kind: 'image', accept: IMG, title: 'העלו אייקון', hint: 'ריבועי, 512 פיקסלים ומעלה' });
+makeDrop('ad-shots', { kind: 'image', accept: IMG, multi: true, max: 5, tall: true, title: 'העלו צילומי מסך', hint: 'צילומים לאורך, ישר מהטלפון' });
+makeDrop('ad-music', { kind: 'audio', accept: AUD, title: 'העלו מוזיקה' });
+['character', 'edit'].forEach(function (k) {
+  S['wf-' + k] = null;
+  makeDrop('wf-' + k, { kind: 'file', accept: '.json,application/json', title: 'גררו לכאן קובץ workflow (API)', url: '/api/workflow/' + k, done: function () { loadStatus(); } });
+});
+
+/* ---------- tabs ---------- */
+function showTab(t) {
+  document.querySelectorAll('#nav button').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === t); });
+  document.querySelectorAll('.tab').forEach(function (s) { s.classList.toggle('on', s.id === 'tab-' + t); });
+  window.scrollTo(0, 0);
+}
+$('nav').addEventListener('click', function (e) { if (e.target.dataset.tab) showTab(e.target.dataset.tab); });
+
+/* ---------- swap ---------- */
+function engine() { return document.querySelector('input[name=engine]:checked').value; }
+function target() { return document.querySelector('input[name=target]:checked').value; }
+function syncSwap() {
+  var w = engine() === 'wan';
+  $('eng-face').classList.toggle('on', !w); $('eng-wan').classList.toggle('on', w);
+  $('face-opts').classList.toggle('hide', w); $('wan-opts').classList.toggle('hide', !w);
+  $('people-box').classList.toggle('hide', target() !== 'person');
+}
+function resetPeople() { S.person = null; $('people').innerHTML = ''; }
+document.querySelectorAll('input[name=engine],input[name=target]').forEach(function (i) { i.addEventListener('change', syncSwap); });
+$('btn-people').addEventListener('click', function () {
+  if (!S['swap-video']) { $('msg-swap').textContent = 'העלו סרטון קודם'; return; }
+  var b = this; b.disabled = true; b.textContent = 'מזהה...';
+  api('POST', '/api/people', { video: S['swap-video'].token }).then(function (j) {
+    $('people').innerHTML = j.people.length ? j.people.map(function (p) {
+      return '<button data-id="' + p.id + '"><img src="' + esc(p.thumb) + '"><span>' + p.count + ' הופעות</span></button>';
+    }).join('') : '<span class="sub">לא נמצאו פנים בסרטון</span>';
+  }).catch(function (e) { $('msg-swap').textContent = e.message; }).then(function () { b.disabled = false; b.textContent = 'זהה את האנשים בסרטון'; });
+});
+$('people').addEventListener('click', function (e) {
+  var b = e.target.closest('button'); if (!b) return;
+  S.person = +b.dataset.id;
+  this.querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); });
+});
+function submit(kind, body, btn) {
+  var m = $('msg-' + kind); m.textContent = ''; btn.disabled = true;
+  api('POST', '/api/jobs', body).then(function () { refreshJobs(); document.querySelector('aside').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); })
+    .catch(function (e) { m.textContent = e.message; }).then(function () { btn.disabled = false; });
+}
+$('go-swap').addEventListener('click', function () {
+  submit('swap', { type: 'swap', video: S['swap-video'] && S['swap-video'].token, images: S['swap-img'].map(function (f) { return f.token; }),
+    engine: engine(), target: target(), person: S.person, enhance: $('swap-enh').checked, occlusion: $('swap-occ').checked,
+    max_side: +$('swap-side').value, prompt: $('swap-prompt').value, consent: $('swap-consent').checked }, this);
+});
+
+/* ---------- edit ---------- */
+function emode() { return document.querySelector('input[name=emode]:checked').value; }
+function syncEdit() {
+  $('edit-classic').classList.toggle('hide', emode() !== 'classic'); $('edit-ai').classList.toggle('hide', emode() !== 'ai');
+  $('e-music-box').classList.toggle('hide', $('e-audio').value !== 'replace');
+  $('a-music-box').classList.toggle('hide', $('a-audio').value !== 'replace');
+}
+document.querySelectorAll('input[name=emode]').forEach(function (i) { i.addEventListener('change', syncEdit); });
+$('e-audio').addEventListener('change', syncEdit); $('a-audio').addEventListener('change', syncEdit);
+$('go-edit').addEventListener('click', function () {
+  submit('edit', { type: 'edit', video: S['edit-video'] && S['edit-video'].token, engine: emode() === 'ai' ? 'ai' : 'classic',
+    prompt: $('e-prompt').value, image: S['edit-img'] && S['edit-img'].token,
+    start: +$('e-start').value || 0, end: +$('e-end').value || 0, speed: +$('e-speed').value, aspect: $('e-aspect').value, fit: $('e-fit').value,
+    quality: +$('e-quality').value, look: $('e-look').value, mirror: $('e-mirror').checked, stabilize: $('e-stab').checked,
+    caption: $('e-caption').value, caption_pos: $('e-cpos').value, audio: $('e-audio').value, volume: +$('e-vol').value,
+    music: S['edit-music'] && S['edit-music'].token }, this);
+});
+
+/* ---------- ad ---------- */
+$('go-ad').addEventListener('click', function () {
+  submit('ad', { type: 'ad', video: S['ad-video'] && S['ad-video'].token, app_name: $('a-name').value, tagline: $('a-tag').value,
+    hook: $('a-hook').value, benefits: $('a-ben').value.split('\n'), cta: $('a-cta').value, store: $('a-store').value,
+    accent: $('a-accent').value, aspect: $('a-aspect').value, duration: +$('a-dur').value, start: +$('a-start').value || 0,
+    fit: $('a-fit').value, audio: $('a-audio').value, icon: S['ad-icon'] && S['ad-icon'].token,
+    screenshots: S['ad-shots'].map(function (f) { return f.token; }), music: S['ad-music'] && S['ad-music'].token }, this);
+});
+
+/* ---------- results ---------- */
+var JOBS = [], jobSig = '';
+var KIND = { swap: 'החלפת דמות', edit: 'עריכה', ad: 'פרסומת' };
+function fmtTime(s) { s = Math.round(s || 0); return s >= 60 ? Math.floor(s / 60) + ' דק\' ' + (s % 60) + ' שנ\'' : s + ' שנ\''; }
+function renderJobs() {
+  var sig = JOBS.map(function (j) { return j.id + j.status; }).join('|');
+  if (sig === jobSig) {            // same cards: only move the bars, so a playing video is not reset
+    JOBS.forEach(function (j) {
+      var c = document.querySelector('[data-job="' + j.id + '"]'); if (!c || (j.status !== 'running' && j.status !== 'queued')) return;
+      c.querySelector('.prog i').style.width = Math.round(j.progress * 100) + '%'; c.querySelector('.s').textContent = j.message;
+    });
+    return;
+  }
+  jobSig = sig;
+  $('jobs').innerHTML = JOBS.length ? JOBS.map(function (j) {
+    var h = '<div class="job" data-job="' + j.id + '"><div class="t"><span>' + esc(j.title) + '</span><span class="s">' + new Date(j.created * 1000).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' }) + '</span></div>';
+    if (j.status === 'running' || j.status === 'queued') h += '<div class="prog"><i style="width:' + Math.round(j.progress * 100) + '%"></i></div><div class="s">' + esc(j.message) + '</div><div class="acts" style="margin-top:8px"><button class="btn red" data-act="cancel">בטל</button></div>';
+    else if (j.status === 'done' && j.url) {
+      var r = j.result || {};
+      h += '<video src="' + esc(j.url) + '" poster="' + esc(j.thumb) + '" controls playsinline preload="none"></video>'
+        + '<div class="s">' + (r.width ? r.width + 'x' + r.height + ' · ' + (r.duration || 0).toFixed(1) + ' שנ\' · ' : '') + 'עובד ב-' + fmtTime(j.seconds) + (r.faces_swapped != null ? ' · ' + r.faces_swapped + ' החלפות פנים' : '') + '</div>'
+        + '<div class="acts" style="margin-top:8px"><a class="btn" href="' + esc(j.url) + '?dl=1">הורדה</a>'
+        + (j.kind !== 'ad' ? '<button class="btn" data-act="to-ad">צור ממנו פרסומת</button>' : '')
+        + '<button class="btn" data-act="to-edit">ערוך</button>'
+        + (j.kind !== 'swap' ? '<button class="btn" data-act="to-swap">החלף דמות</button>' : '')
+        + '<button class="btn red" data-act="del">מחק</button></div>';
+    } else h += '<div class="s ' + (j.status === 'error' ? 'err' : '') + '">' + esc(j.status === 'error' ? j.error : j.message) + '</div><div class="acts" style="margin-top:8px"><button class="btn red" data-act="del">מחק</button></div>';
+    return h + '</div>';
+  }).join('') : '<div class="empty">עוד אין תוצאות. העלו סרטון והתחילו.</div>';
+}
+function refreshJobs() { return api('GET', '/api/jobs').then(function (j) { JOBS = j.jobs; renderJobs(); }).catch(function () {}); }
+$('jobs').addEventListener('click', function (e) {
+  var act = e.target.dataset.act; if (!act) return;
+  var id = e.target.closest('.job').dataset.job, j = JOBS.filter(function (x) { return x.id === id; })[0];
+  if (act === 'cancel') api('POST', '/api/jobs/' + id + '/cancel').then(refreshJobs);
+  else if (act === 'del') { if (confirm('למחוק את התוצאה?')) api('DELETE', '/api/jobs/' + id).then(refreshJobs).catch(function (er) { alert(er.message); }); }
+  else if (act.indexOf('to-') === 0) {
+    var t = act.slice(3), r = j.result || {};
+    S[t + '-video'] = { token: j.token, url: j.url, name: j.title, info: { duration: r.duration || 0, width: r.width, height: r.height } };
+    DROPS[t + '-video'](); if (t === 'swap') resetPeople(); showTab(t);
+  }
+});
+setInterval(function () { if (JOBS.some(function (j) { return j.status === 'running' || j.status === 'queued'; })) refreshJobs(); }, 1000);
+
+/* ---------- status ---------- */
+function loadStatus() {
+  return api('GET', '/api/status').then(function (s) {
+    S.status = s;
+    var miss = s.models_missing.length;
+    $('st-dot').className = 'dot' + (miss ? ' w' : '');
+    $('st-txt').textContent = miss ? 'חסרים מודלים: הריצו install.bat' : 'רץ מקומית · ' + s.hw.accel;
+    var g = s.hw.gpu;
+    $('hw').innerHTML = '<span>מערכת</span><span>' + esc(s.hw.os) + '</span><span>האצה להחלפת פנים</span><span>' + esc(s.hw.accel) + '</span>'
+      + '<span>כרטיס NVIDIA</span><span>' + (g ? esc(g.name) + ' · ' + g.vram_gb + 'GB' : 'לא נמצא') + '</span>'
+      + '<span>החלפת דמות מלאה</span><span>' + esc(s.hw.wan_note) + '</span>'
+      + '<span>מודלי פנים</span><span class="' + (miss ? 'bad' : 'ok') + '">' + (miss ? 'חסרים: ' + esc(s.models_missing.join(', ')) : 'מותקנים') + (s.extras_missing.length ? ' <span class="warn">(לא הותקן: ' + esc(s.extras_missing.join(', ')) + ')</span>' : '') + '</span>';
+    var c = s.comfy, wc = s.workflows.character, we = s.workflows.edit;
+    function wf(w) { return w.ready ? '<span class="ok">נטען</span>' : '<span class="' + (w.error ? 'bad' : 'warn') + '">' + esc(w.error || 'לא נטען') + '</span>'; }
+    $('comfy').innerHTML = '<span>ComfyUI</span><span class="' + (c ? 'ok' : 'warn') + '">' + (c ? 'פועל ב-' + esc(c.url) + ' · ' + esc(c.device) + ' · ' + c.vram_gb + 'GB' : 'לא פועל כרגע') + '</span>'
+      + '<span>Workflow החלפת דמות</span>' + wf(wc) + '<span>Workflow עריכה לפי תיאור</span>' + wf(we);
+    $('comfy-url').value = s.comfy_url || '';
+    var wanOk = c && wc.ready, inp = document.querySelector('input[name=engine][value=wan]');
+    inp.disabled = !wanOk; $('eng-wan').classList.toggle('dis', !wanOk);
+    $('eng-wan-note').textContent = wanOk ? 'גוף, שיער ובגדים, דרך ComfyUI במחשב הזה (' + c.device + ').'
+      : !wc.ready ? 'גוף, שיער ובגדים. עוד לא הוגדר: ראו לשונית "מנוע והגדרות". ' + s.hw.wan_note + '.'
+      : 'ComfyUI לא פועל כרגע. הפעילו אותו ורעננו את הדף.';
+    if (!wanOk && engine() === 'wan') { document.querySelector('input[name=engine][value=face]').checked = true; syncSwap(); }
+    $('edit-ai-note').textContent = (c && we.ready) ? 'ירוץ ב-ComfyUI במחשב הזה לפי ה-workflow שטענתם.' : 'כדי להשתמש בזה צריך ComfyUI פועל ו-workflow לעריכה, בלשונית "מנוע והגדרות".';
+    ['character', 'edit'].forEach(function (k) { S['wf-' + k] = s.workflows[k].ready ? { name: 'נטען. גררו קובץ חדש כדי להחליף' } : null; DROPS['wf-' + k](); });
+  }).catch(function () { $('st-txt').textContent = 'אין חיבור לתוכנה'; $('st-dot').className = 'dot w'; });
+}
+$('comfy-save').addEventListener('click', function () {
+  api('POST', '/api/settings', { comfy_url: $('comfy-url').value }).then(loadStatus).catch(function (e) { alert(e.message); });
+});
+syncSwap(); syncEdit(); loadStatus(); refreshJobs();
+</script>
+</body>
+</html>

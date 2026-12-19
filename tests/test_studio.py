@@ -17,7 +17,7 @@ os.environ["STUDIO_DATA"] = os.path.join(TMP, "data")
 os.environ["STUDIO_WORKFLOWS"] = os.path.join(TMP, "flows")
 os.environ.setdefault("STUDIO_MODELS", os.path.join(ROOT, "models"))
 
-from studio import ad, comfy, edit, faceswap, ff  # noqa: E402
+from studio import ad, captions, comfy, edit, faceswap, ff  # noqa: E402
 
 VID = os.path.join(TMP, "in.mp4")
 subprocess.run([ff.exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25",
@@ -58,6 +58,45 @@ r = ad.build_ad(VID, out, {"aspect": "1:1", "duration": 8, "app_name": "TestApp"
 o = ff.probe(out)
 check("ad renders (shortened to the 4s clip)", (o["width"], o["height"]) == (1080, 1080) and o["has_audio"]
       and abs(o["duration"] - r["duration"]) < 0.3 and r["duration"] < 8, (o, r))
+
+# ---- automatic captions (speech model faked; real one below if present) ----
+W = [[0.10, 0.40, "שלום"], [0.45, 0.80, "לכולם,"], [0.85, 1.20, "זה"], [1.25, 1.60, "מבחן."],
+     [2.60, 2.90, "ועוד"], [2.95, 3.30, "משפט"]]
+cs = captions.cues(W)
+check("cues break at sentence ends and pauses", [c[2] for c in cs] == ["שלום לכולם, זה מבחן.", "ועוד משפט"], cs)
+check("cues never overlap", all(a[1] <= b[0] for a, b in zip(cs, cs[1:])), cs)
+check("srt format", captions.srt([[1.5, 3.25, "שלום"]]) == "1\n00:00:01,500 --> 00:00:03,250\nשלום\n\n")
+check("retime follows speed and the cut", captions.retime([[1, 2, "a"], [4, 6, "b"], [9, 10, "c"]], 2.0, 2.5)
+      == [[0.5, 1.0, "a"], [2.0, 2.5, "b"]])
+tr = captions.Track(cs, 640)
+check("track shows the right cue", tr.at(0.5)[0] is tr.layers[0] and tr.at(2.0)[0] is None
+      and tr.at(3.0)[0] is tr.layers[1])
+real_words = captions.words
+captions.words = lambda path, start=0.0, dur=0.0, progress=None, cancel=None: [list(w) for w in W]
+try:
+    out = os.path.join(TMP, "subs.mp4")
+    r = edit.edit_video(VID, out, {"subs": True, "aspect": "16:9", "quality": 360})
+    fr = list(ff.read_frames(out, 640, 360))
+    srt = open(out[:-4] + ".srt", encoding="utf-8").read()
+    check("edit burns captions and saves an .srt", r.get("captions") == 2 and r.get("srt") == "subs.srt"
+          and "שלום לכולם" in srt and srt.count("-->") == 2, (r, srt))
+    plain = os.path.join(TMP, "nosubs.mp4")
+    edit.edit_video(VID, plain, {"aspect": "16:9", "quality": 360})
+    fp = list(ff.read_frames(plain, 640, 360))
+    diff = lambda i: float(abs(fr[i].astype(int) - fp[i].astype(int))[280:350].mean())
+    check("caption visible while spoken, gone in the gap", diff(15) > 8 and diff(60) < 2, (diff(15), diff(60)))
+    out = os.path.join(TMP, "ad_subs.mp4")
+    r = ad.build_ad(VID, out, {"aspect": "9:16", "duration": 8, "app_name": "TestApp", "subs": True})
+    check("ad with captions", r.get("captions") == 2 and ff.probe(out)["has_video"], r)
+finally:
+    captions.words = real_words
+speech = os.environ.get("STUDIO_TEST_SPEECH")      # a Hebrew speech file, to test the real model
+if speech and captions.ready():
+    ws = captions.words(speech, 0, 20)
+    check("real model transcribes Hebrew", len(ws) > 10 and any("\u05d0" <= ch <= "\u05ea" for w in ws for ch in w[2]),
+          ws[:5])
+else:
+    print("  skip real speech test (set STUDIO_TEST_SPEECH and install the model)")
 
 # ---- ComfyUI bridge against a fake local server ---------------------------
 WF = {"1": {"class_type": "VHS_LoadVideo", "inputs": {"video": "x.mp4"}, "_meta": {"title": "Load Video"}},
@@ -163,6 +202,7 @@ check("swap needs consent", r.status_code == 400 and "זכות" in r.get_json()[
 r = c.post("/api/jobs", json={"type": "swap", "video": up["token"], "images": [im["token"]], "consent": True, "engine": "wan"})
 check("full swap explains it is not installed", r.status_code == 400 and "התקן מנוע מלא" in r.get_json()["error"], r.get_json())
 check("ad needs app name", c.post("/api/jobs", json={"type": "ad", "video": up["token"]}).status_code == 400)
+check("status reports the captions model", set(st.get("captions", {})) == {"installed", "ready"}, st.get("captions"))
 
 # ---- faces (only with models) ------------------------------------------
 if not faceswap.missing_models(os.environ["STUDIO_MODELS"]):

@@ -181,6 +181,9 @@ input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);bo
       <div><label>טקסט על הסרטון</label><input type="text" id="e-caption" dir="auto"></div>
       <div><label>מיקום</label><select id="e-cpos"><option value="bottom">למטה</option><option value="top">למעלה</option><option value="middle">באמצע</option></select></div>
     </div>
+    <label class="chk"><input type="checkbox" id="e-subs"><span>כתוביות אוטומטיות ממה שנאמר בסרטון (עברית, נשמר גם קובץ SRT)</span></label>
+    <div class="note hide subs-note">בפעם הראשונה יורד מודל תמלול של כ-1.6GB (פעם אחת). התמלול רץ על המחשב שלכם, ודקה של דיבור לוקחת בערך רבע דקה עד דקה.</div>
+
     <h3>סאונד</h3>
     <div class="grid">
       <div><label>פסקול</label><select id="e-audio"><option value="keep">הסאונד המקורי</option><option value="mute">ללא סאונד</option><option value="replace">מוזיקה משלי</option></select></div>
@@ -231,6 +234,8 @@ input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);bo
     <label><input type="radio" name="astyle" value="pop"><span>צבעוני (בצבע המותג)</span></label>
   </div>
   <label class="chk"><input type="checkbox" id="a-variants"><span>צור 3 גרסאות, אחת בכל עיצוב, לבדיקת A/B</span></label>
+  <label class="chk"><input type="checkbox" id="a-subs"><span>כתוביות אוטומטיות למה שנאמר בקטע הווידאו</span></label>
+  <div class="note hide subs-note">בפעם הראשונה יורד מודל תמלול של כ-1.6GB (פעם אחת). התמלול רץ על המחשב שלכם, ודקה של דיבור לוקחת בערך רבע דקה עד דקה.</div>
   <h3>פורמט</h3>
   <div class="grid">
     <div><label>פלטפורמה</label><select id="a-preset"><option value="">בחירה ידנית</option><option value="9:16|15">טיקטוק / רילס / שורטס</option><option value="4:5|15">פיד פייסבוק / אינסטגרם</option><option value="1:1|10">ריבוע, 10 שניות</option><option value="16:9|20">יוטיוב, לרוחב</option><option value="9:16|30">סטורי ארוך, 30 שניות</option></select></div>
@@ -407,15 +412,20 @@ function syncEdit() {
   $('edit-classic').classList.toggle('hide', emode() !== 'classic'); $('edit-ai').classList.toggle('hide', emode() !== 'ai');
   $('e-music-box').classList.toggle('hide', $('e-audio').value !== 'replace');
   $('a-music-box').classList.toggle('hide', $('a-audio').value !== 'replace');
+  var cap = (S.status && S.status.captions) || {};
+  ['e-subs', 'a-subs'].forEach(function (id) {
+    var el = $(id); el.disabled = cap.installed === false;
+    el.closest('label').nextElementSibling.classList.toggle('hide', !el.checked || !!cap.ready);
+  });
 }
 document.querySelectorAll('input[name=emode]').forEach(function (i) { i.addEventListener('change', syncEdit); });
-$('e-audio').addEventListener('change', syncEdit); $('a-audio').addEventListener('change', syncEdit);
+['e-audio', 'a-audio', 'e-subs', 'a-subs'].forEach(function (id) { $(id).addEventListener('change', syncEdit); });
 $('go-edit').addEventListener('click', function () {
   submit('edit', { type: 'edit', video: S['edit-video'] && S['edit-video'].token, engine: emode() === 'ai' ? 'ai' : 'classic',
     prompt: $('e-prompt').value, image: S['edit-img'] && S['edit-img'].token, quality: $('eai-q').value, max_seconds: +$('eai-max').value || 0,
     start: +$('e-start').value || 0, end: +$('e-end').value || 0, speed: +$('e-speed').value, aspect: $('e-aspect').value, fit: $('e-fit').value,
     quality: +$('e-quality').value, look: $('e-look').value, mirror: $('e-mirror').checked, stabilize: $('e-stab').checked,
-    caption: $('e-caption').value, caption_pos: $('e-cpos').value, audio: $('e-audio').value, volume: +$('e-vol').value,
+    caption: $('e-caption').value, caption_pos: $('e-cpos').value, subs: $('e-subs').checked, audio: $('e-audio').value, volume: +$('e-vol').value,
     music: S['edit-music'] && S['edit-music'].token }, this);
 });
 
@@ -431,7 +441,7 @@ $('go-ad').addEventListener('click', function () {
     accent: $('a-accent').value, aspect: $('a-aspect').value, duration: +$('a-dur').value, start: +$('a-start').value || 0,
     fit: $('a-fit').value, audio: $('a-audio').value, icon: S['ad-icon'] && S['ad-icon'].token,
     screenshots: S['ad-shots'].map(function (f) { return f.token; }), music: S['ad-music'] && S['ad-music'].token,
-    style: document.querySelector('input[name=astyle]:checked').value, variants: $('a-variants').checked }, this);
+    style: document.querySelector('input[name=astyle]:checked').value, variants: $('a-variants').checked, subs: $('a-subs').checked }, this);
 });
 
 /* ---------- results ---------- */
@@ -454,8 +464,9 @@ function renderJobs() {
     else if (j.status === 'done' && j.url) {
       var r = j.result || {};
       h += '<video src="' + esc(j.url) + '" poster="' + esc(j.thumb) + '" controls playsinline preload="none"></video>'
-        + '<div class="s">' + (r.width ? r.width + 'x' + r.height + ' · ' + (r.duration || 0).toFixed(1) + ' שנ\' · ' : '') + 'עובד ב-' + fmtTime(j.seconds) + (r.faces_swapped != null ? ' · ' + r.faces_swapped + ' החלפות פנים' : '') + '</div>'
+        + '<div class="s">' + (r.width ? r.width + 'x' + r.height + ' · ' + (r.duration || 0).toFixed(1) + ' שנ\' · ' : '') + 'עובד ב-' + fmtTime(j.seconds) + (r.faces_swapped != null ? ' · ' + r.faces_swapped + ' החלפות פנים' : '') + (r.captions != null ? ' · ' + r.captions + ' כתוביות' : '') + '</div>'
         + '<div class="acts" style="margin-top:8px"><a class="btn" href="' + esc(j.url) + '?dl=1">הורדה</a>'
+        + (r.srt ? '<a class="btn" href="/media/o/' + encodeURIComponent(r.srt) + '?dl=1">קובץ כתוביות</a>' : '')
         + (j.kind !== 'ad' ? '<button class="btn" data-act="to-ad">צור ממנו פרסומת</button>' : '')
         + '<button class="btn" data-act="to-edit">ערוך</button>'
         + (j.kind !== 'swap' ? '<button class="btn" data-act="to-swap">החלף דמות</button>' : '')
@@ -488,7 +499,7 @@ setInterval(function () { if (JOBS.some(function (j) { return j.status === 'runn
 /* ---------- status ---------- */
 function loadStatus() {
   return api('GET', '/api/status').then(function (s) {
-    S.status = s;
+    S.status = s; syncEdit();
     var miss = s.models_missing.length;
     $('st-dot').className = 'dot' + (miss ? ' w' : '');
     $('st-txt').textContent = miss ? 'חסרים מודלים: הריצו install.bat' : 'רץ מקומית · ' + s.hw.accel;

@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw
 
-from . import ff, text
+from . import captions, ff, text
 from .edit import SIZES, fit_filter
 
 FPS = 30
@@ -161,6 +161,10 @@ def build_ad(src: str, out: str, o: dict, progress=None, cancel=None) -> dict:
     tagline = (o.get("tagline") or "").strip()
     p = plan(o, info["duration"])
     V, S, E, T = p["v"], p["s"], p["e"], p["total"]
+    subs, p0 = None, 0.0
+    if o.get("subs") and info["has_audio"]:            # what is said in the footage, as captions
+        cs = captions.cues(captions.words(src, p["start"], V, progress, cancel))
+        subs, p0 = captions.Track(cs, W, u * 4.7), 0.5
 
     # ---- layers, drawn once ------------------------------------------
     pal = _palette(o.get("style") if o.get("style") in STYLES else "bold", accent)
@@ -234,6 +238,9 @@ def build_ad(src: str, out: str, o: dict, progress=None, cancel=None) -> dict:
                     text.put(frame, L, W / 2, H * 0.60 + (1 - e) * u * 4, a * k, 0.92 + 0.08 * e)
                 a, e = _window(t, 0.9, V + 0.3, 0.4, 0.3)
                 text.put(frame, L_chip, W / 2, H * 0.775 + (1 - e) * u * 3, a * k)
+                if subs is not None:
+                    L, a = subs.at(t)
+                    text.put(frame, L, W / 2, H * (0.885 if H > W else 0.9), a * k)
             if L_phones and V - 0.1 <= t < V + S + 0.3:  # ---- app screens in a phone
                 per = S / len(L_phones)
                 for j, L in enumerate(L_phones):
@@ -263,7 +270,7 @@ def build_ad(src: str, out: str, o: dict, progress=None, cancel=None) -> dict:
                 text.put(frame, L_store, W / 2, y + u * 11, a * 0.95)
             wr.write(frame)
             if progress and i % 5 == 0:
-                progress(min(0.97, (i + 1) / total), f"מרכיב פרסומת: {int(100 * (i + 1) / total)}%")
+                progress(p0 + (1 - p0) * min(0.97, (i + 1) / total), f"מרכיב פרסומת: {int(100 * (i + 1) / total)}%")
         wr.close()
     except BaseException:
         wr.close(ok=False)
@@ -273,7 +280,11 @@ def build_ad(src: str, out: str, o: dict, progress=None, cancel=None) -> dict:
     finally:
         frames.close()
     _sound(tmp, src, out, o, T, p["start"], info["has_audio"])
-    return {"width": W, "height": H, "duration": round(T, 2), "style": o.get("style") or "bold", "sections": {k: round(p[k], 2) for k in "vse"}}
+    res = {"width": W, "height": H, "duration": round(T, 2), "style": o.get("style") or "bold",
+           "sections": {k: round(p[k], 2) for k in "vse"}}
+    if subs is not None:
+        res["captions"] = len(subs.cues)
+    return res
 
 
 def _sound(video: str, src: str, out: str, o: dict, T: float, start: float, src_has_audio: bool) -> None:

@@ -35,6 +35,8 @@ if not exist ".venv\Scripts\python.exe" (
 echo  [3/4] Installing libraries...
 uv pip install --python .venv\Scripts\python.exe -r requirements.txt onnxruntime-directml
 if errorlevel 1 ( echo  Library install failed. & pause & exit /b 1 )
+uv pip install --python .venv\Scripts\python.exe --no-deps "faster-whisper>=1.1"
+if errorlevel 1 ( echo  Library install failed. & pause & exit /b 1 )
 
 echo  [4/4] Downloading face models ^(about 1.1 GB, once^)...
 .venv\Scripts\python.exe -m studio.setup_models

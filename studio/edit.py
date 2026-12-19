@@ -1,8 +1,9 @@
 """Change a video with ffmpeg only: trim, reframe, speed, look, sound, caption.
 Runs on any computer."""
 import os
+import shutil
 
-from . import ff, text
+from . import captions, ff, text
 
 SIZES = {"9:16": (1080, 1920), "1:1": (1080, 1080), "4:5": (1080, 1350), "16:9": (1920, 1080)}
 LOOKS = {
@@ -40,6 +41,8 @@ def _atempo(speed: float) -> list[str]:
 
 
 def edit_video(src: str, out: str, o: dict, progress=None, cancel=None) -> dict:
+    """o['subs']: burn captions made from the speech (Hebrew first) and save
+    them next to the result as an .srt file."""
     info = ff.probe(src)
     if not info["has_video"]:
         raise RuntimeError("הקובץ שהועלה אינו סרטון קריא")
@@ -70,14 +73,30 @@ def edit_video(src: str, out: str, o: dict, progress=None, cancel=None) -> dict:
     out_dur = (end - start) / speed
     args = ["-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", src]
     n_in = 1
-    cap_png = None
+    cap_png = subs_dir = None
+    cues = []
+    p0 = 0.0
+    if o.get("subs"):
+        if not info["has_audio"]:
+            raise RuntimeError("אין בסרטון פס קול, אז אין ממה לייצר כתוביות")
+        ws = captions.words(src, start, end - start, progress, cancel)
+        cues = captions.retime(captions.cues(ws), speed, out_dur)
+        p0 = 0.5
     caption = (o.get("caption") or "").strip()
+    caption_pos = o.get("caption_pos")
+    if cues and caption_pos not in ("top", "middle"):
+        caption_pos = "top"                             # the bottom belongs to the speech captions
     if caption:
         layer = text.lines_layer(caption, w * 0.062, w * 0.84, bg=(0, 0, 0, 165))
         cap_png = out + ".cap.png"
         ff.imwrite(cap_png, layer)
         args += ["-loop", "1", "-i", cap_png]
         cap_idx, n_in = n_in, n_in + 1
+    if cues:
+        subs_dir = out + ".subs"
+        lst = captions.burn_inputs(cues, w, out_dur, subs_dir)
+        args += ["-f", "concat", "-safe", "0", "-i", lst]
+        sub_idx, n_in = n_in, n_in + 1
     audio = o.get("audio") or "keep"
     music = o.get("music") or ""
     if audio == "replace" and music and os.path.exists(music):
@@ -90,9 +109,13 @@ def edit_video(src: str, out: str, o: dict, progress=None, cancel=None) -> dict:
     graph = f"[0:v]{','.join(vf)}[v0]"
     vout = "[v0]"
     if cap_png:
-        y = {"top": "H*0.10", "middle": "(H-h)/2"}.get(o.get("caption_pos"), "H*0.80-h")
-        graph += f";[v0][{cap_idx}:v]overlay=(W-w)/2:{y}:shortest=1[v1]"
+        y = {"top": "H*0.10", "middle": "(H-h)/2"}.get(caption_pos, "H*0.80-h")
+        graph += f";{vout}[{cap_idx}:v]overlay=(W-w)/2:{y}:shortest=1[v1]"
         vout = "[v1]"
+    if cues:
+        y = "H*0.86-h/2" if h > w else "H*0.88-h/2"
+        graph += f";[{sub_idx}:v]format=rgba[subs];{vout}[subs]overlay=(W-w)/2:{y}:eof_action=pass[v2]"
+        vout = "[v2]"
     maps = ["-map", vout]
     vol = min(3.0, max(0.0, float(o.get("volume") or 1)))
     if mus_idx is not None:
@@ -107,9 +130,17 @@ def edit_video(src: str, out: str, o: dict, progress=None, cancel=None) -> dict:
         "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-r", "30",
         "-c:a", "aac", "-b:a", "160k", "-t", f"{out_dur:.3f}", "-movflags", "+faststart", out]
     try:
-        ff.run(args, total=out_dur, on_progress=(lambda p: progress(p, "מעבד וידאו")) if progress else None,
+        ff.run(args, total=out_dur, on_progress=(lambda p: progress(p0 + (1 - p0) * p, "מעבד וידאו")) if progress else None,
                cancel=cancel)
     finally:
         if cap_png and os.path.exists(cap_png):
             os.remove(cap_png)
-    return {"width": w, "height": h, "duration": round(out_dur, 2)}
+        if subs_dir:
+            shutil.rmtree(subs_dir, ignore_errors=True)
+    res = {"width": w, "height": h, "duration": round(out_dur, 2)}
+    if o.get("subs"):
+        with open(out[:-4] + ".srt", "w", encoding="utf-8") as f:
+            f.write(captions.srt(cues))
+        res["srt"] = os.path.basename(out[:-4] + ".srt")
+        res["captions"] = len(cues)
+    return res

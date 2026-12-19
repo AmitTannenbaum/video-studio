@@ -11,7 +11,7 @@ from flask import Flask, abort, jsonify, request, send_from_directory
 
 import atexit
 
-from . import ad, comfy, edit, faceswap, ff, hw, setup_comfy
+from . import ad, captions, comfy, edit, faceswap, ff, hw, setup_comfy
 from .jobs import Jobs
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -114,7 +114,8 @@ def status():
                    models_missing=faceswap.missing_models(MODELS),
                    extras_missing=[m for m in faceswap.missing_models(MODELS, False)
                                    if m not in faceswap.missing_models(MODELS)],
-                   workflows={k: _flow_state(k) for k in FLOW_KINDS})
+                   workflows={k: _flow_state(k) for k in FLOW_KINDS},
+                   captions={"installed": captions.installed(), "ready": captions.ready()})
 
 
 @app.post("/api/settings")
@@ -246,6 +247,8 @@ def job_create():
     if not video:
         return _err("העלו סרטון קודם")
     name = _out_name(kind if kind in ("swap", "edit", "ad") else "x")
+    if o.get("subs") and kind in ("edit", "ad") and o.get("engine") != "ai" and not captions.installed():
+        return _err("רכיב הכתוביות האוטומטיות לא מותקן. הריצו שוב את install.bat")
     out = os.path.join(OUT, name)
 
     if kind == "swap":
@@ -298,7 +301,7 @@ def job_create():
 
     elif kind == "edit":
         opts = {k: o.get(k) for k in ("start", "end", "aspect", "fit", "speed", "mirror", "look", "audio",
-                                      "volume", "caption", "caption_pos", "quality", "stabilize")}
+                                      "volume", "caption", "caption_pos", "quality", "stabilize", "subs")}
         opts["music"] = _path(o.get("music"), AUDIO + VIDEO)
         prompt = (o.get("prompt") or "").strip()
         if o.get("engine") == "ai":
@@ -330,7 +333,7 @@ def job_create():
         if not (o.get("app_name") or "").strip():
             return _err("כתבו את שם האפליקציה")
         opts = {k: o.get(k) for k in ("aspect", "duration", "start", "app_name", "hook", "benefits", "cta",
-                                      "tagline", "store", "accent", "fit", "audio", "volume", "style")}
+                                      "tagline", "store", "accent", "fit", "audio", "volume", "style", "subs")}
         opts["icon"] = _path(o.get("icon"), IMAGE)
         opts["screenshots"] = [p for p in (_path(t, IMAGE) for t in (o.get("screenshots") or [])[:5]) if p]
         opts["music"] = _path(o.get("music"), AUDIO + VIDEO)
@@ -378,7 +381,8 @@ def job_delete(jid: str):
     j = jobs.remove(jid)
     if not j:
         return _err("אי אפשר למחוק משימה שרצה עכשיו")
-    for p in (os.path.join(OUT, j["output"]), os.path.join(OUT, j["output"][:-4] + ".jpg")):
+    for p in (os.path.join(OUT, j["output"]), os.path.join(OUT, j["output"][:-4] + ".jpg"),
+              os.path.join(OUT, j["output"][:-4] + ".srt")):
         if j["output"] and os.path.exists(p):
             os.remove(p)
     return jsonify(ok=True)

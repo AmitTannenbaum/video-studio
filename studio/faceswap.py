@@ -359,7 +359,7 @@ def swap_video(models_dir: str, video: str, refs: list[str], out: str, *, target
             for f in faces:
                 t = max(tracks, key=lambda t: _iou(t["bbox"], f["bbox"]), default=None)
                 if t is not None and _iou(t["bbox"], f["bbox"]) > 0.3:
-                    tracks.remove(t)
+                    tracks = [x for x in tracks if x is not t]      # by identity: == on numpy dicts throws
                     size = max(f["bbox"][2] - f["bbox"][0], 1.0)
                     move = float(np.abs(f["kps"] - t["kps"]).mean()) / size
                     a = float(np.clip(move / 0.02, 0.35, 1.0))     # still face: smooth; fast move: follow

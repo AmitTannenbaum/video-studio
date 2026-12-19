@@ -308,9 +308,58 @@ check("ad needs app name", c.post("/api/jobs", json={"type": "ad", "video": up["
 real_dl = webapp.setup_models.download
 webapp.setup_models.download = lambda progress=None, cancel=None: {"downloaded": []}
 r = c.post("/api/setup-models")
-check("models button starts a download job", r.status_code == 200 and r.get_json().get("kind") == "models", r.get_json())
+if faceswap.missing_models(os.environ["STUDIO_MODELS"], False):
+    check("models button starts a download job", r.status_code == 200 and r.get_json().get("kind") == "models",
+          r.get_json())
+else:
+    check("models button refuses when all models are here", r.status_code == 400, r.get_json())
 webapp.setup_models.download = real_dl
 check("status reports the captions model", set(st.get("captions", {})) == {"installed", "ready"}, st.get("captions"))
+
+# ---- face tracking with several faces (detector faked, no models needed) ----
+import numpy as _np  # noqa: E402
+
+
+class _FakeEngine:
+    providers = ["fake"]
+
+    def __init__(self):
+        self.n, self.calls = 0, 0
+
+    def identity(self, imgs):
+        return _np.ones(512, _np.float32)
+
+    def detect(self, frame, thr=0.5):
+        self.n += 1
+        faces = []
+        for x in (60, 400):                           # two people; the second drops out every 3rd frame
+            if x == 400 and self.n % 3 == 0:
+                continue
+            k = _np.array([[x + 20, 60], [x + 60, 60], [x + 40, 80], [x + 25, 100], [x + 55, 100]], _np.float32)
+            faces.append({"bbox": _np.array([x, 30, x + 80, 130], _np.float32), "kps": k, "score": 0.9})
+        return faces[::-1] if self.n % 2 else faces    # detection order follows confidence, so it flips
+
+    def embed(self, frame, kps):
+        return _np.ones(512, _np.float32) / _np.sqrt(512)
+
+    def swap_face(self, frame, kps, ident, **kw):
+        self.calls += 1
+
+
+ref = os.path.join(TMP, "ref.png")
+ff.imwrite(ref, _np.zeros((64, 64, 3), _np.uint8))
+real_engine, fake = faceswap.engine, _FakeEngine()
+faceswap.engine = lambda d: fake
+try:
+    for tg in ("all", "largest"):
+        fake.n = fake.calls = 0
+        try:
+            r = faceswap.swap_video("x", VID, [ref], os.path.join(TMP, f"multi_{tg}.mp4"), target=tg, max_side=640)
+            check(f"tracking several faces ({tg})", r["faces_swapped"] == fake.calls > 0, r)
+        except Exception as e:
+            check(f"tracking several faces ({tg})", False, repr(e))
+finally:
+    faceswap.engine = real_engine
 
 # ---- faces (only with models) ------------------------------------------
 if not faceswap.missing_models(os.environ["STUDIO_MODELS"]):

@@ -121,6 +121,8 @@ class _Quiet(http.server.SimpleHTTPRequestHandler):
             return self.send_error(404)
         start = int(rng.split("=")[1].split("-")[0]) if rng else 0
         self.send_response(206 if rng else 200)
+        if rng:
+            self.send_header("Content-Range", f"bytes {start}-{len(data) - 1}/{len(data)}")
         self.send_header("Content-Length", str(len(data) - start))
         self.end_headers()
         self.wfile.write(data[start:])
@@ -163,6 +165,41 @@ try:
 finally:
     setup_models.MODELS, setup_models.MODEL_URL, setup_models.DEST = real
     fsrv.shutdown()
+
+# ---- certificate the machine does not trust: fall back to curl ---------------
+import ssl  # noqa: E402
+from studio import setup_comfy  # noqa: E402
+cdir = tempfile.mkdtemp()
+subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=127.0.0.1",
+                "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", os.path.join(cdir, "k.pem"),
+                "-out", os.path.join(cdir, "c.pem")], check=True, capture_output=True)
+hsrv = ThreadingHTTPServer(("127.0.0.1", 0), _Quiet)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain(os.path.join(cdir, "c.pem"), os.path.join(cdir, "k.pem"))
+hsrv.socket = ctx.wrap_socket(hsrv.socket, server_side=True)
+threading.Thread(target=hsrv.serve_forever, daemon=True).start()
+url = f"https://127.0.0.1:{hsrv.server_port}/a.onnx"
+dst = os.path.join(tempfile.mkdtemp(), "a.onnx")
+os.environ.pop("STUDIO_TEST_CURL", None)
+try:
+    setup_comfy._download(url, dst, None, 0, 1, "בדיקה")
+    check("untrusted certificate without curl explains itself", False)
+except setup_comfy.SetupError as e:
+    check("untrusted certificate without curl explains itself", "תעודת האבטחה" in str(e) and not os.path.exists(dst), e)
+wrap = os.path.join(cdir, "curl.sh")                  # stands in for Windows' curl.exe, which trusts what Windows trusts
+open(wrap, "w").write(f'#!/bin/sh\nexec curl --cacert {os.path.join(cdir, "c.pem")} "$@"\n')
+os.chmod(wrap, 0o755)
+os.environ["STUDIO_TEST_CURL"] = wrap
+open(dst + ".part", "wb").write(blobs["a.onnx"][:1 << 20])     # resume works through curl too
+seen = []
+try:
+    setup_comfy._download(url, dst, lambda p, m: seen.append(p), 0, 1, "בדיקה")
+    ok = open(dst, "rb").read() == blobs["a.onnx"]
+except setup_comfy.SetupError as e:
+    ok = e
+check("untrusted certificate: curl fallback downloads and resumes", ok is True and not os.path.exists(dst + ".part"), ok)
+os.environ.pop("STUDIO_TEST_CURL", None)
+hsrv.shutdown()
 
 # ---- ComfyUI bridge against a fake local server ---------------------------
 WF = {"1": {"class_type": "VHS_LoadVideo", "inputs": {"video": "x.mp4"}, "_meta": {"title": "Load Video"}},

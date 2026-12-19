@@ -132,6 +132,50 @@ def _fetch_repo(folder: str, repo: str, sha: str, progress, p) -> None:
         f.write(sha)
 
 
+def _cert_error(e: BaseException) -> bool:
+    import ssl
+    r = getattr(e, "reason", e)
+    return isinstance(r, ssl.SSLCertVerificationError) or "CERTIFICATE_VERIFY_FAILED" in str(e)
+
+
+def _curl() -> str:
+    """Windows' own curl.exe checks certificates with Windows itself (like the
+    browser), so it gets through where Python's check fails."""
+    if os.environ.get("STUDIO_TEST_CURL"):
+        return os.environ["STUDIO_TEST_CURL"]
+    return (shutil.which("curl.exe") or "") if os.name == "nt" else ""
+
+
+def _curl_download(exe: str, url: str, part: str, progress, p0: float, p1: float, label: str) -> None:
+    total = 0
+    try:
+        r = subprocess.run([exe, "-sIL", url], capture_output=True, text=True, timeout=60, creationflags=_NOWIN)
+        for line in r.stdout.splitlines():          # after redirects the last one is the file's
+            if line.lower().startswith("content-length:"):
+                total = int(line.split(":", 1)[1].strip() or 0)
+    except Exception:
+        pass
+    base = [exe, "-L", "--fail", "-sS", "--retry", "5", "--retry-delay", "5", "-C", "-", "-o", part]
+    for extra in (["--ssl-revoke-best-effort"], []):   # older curl.exe does not know the flag
+        p = subprocess.Popen(base + extra + [url], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                             creationflags=_NOWIN)
+        while p.poll() is None:
+            time.sleep(1)
+            done = os.path.getsize(part) if os.path.exists(part) else 0
+            if total:
+                _say(progress, p0 + (p1 - p0) * min(1.0, done / total),
+                     f"מוריד {label}: {done >> 20:,} / {total >> 20:,} MB")
+            else:
+                _say(progress, p0, f"מוריד {label}: {done >> 20:,} MB")
+        err = (p.stderr.read() or b"").decode(errors="replace").strip()
+        if p.returncode == 2 and extra:
+            continue
+        if p.returncode != 0:
+            raise SetupError(f"ההורדה של {label} נכשלה: {err or 'curl ' + str(p.returncode)}. "
+                             "הריצו שוב כדי להמשיך מאותה נקודה.")
+        return
+
+
 def _download(url: str, path: str, progress, p0: float, p1: float, label: str) -> None:
     """Resumable download with progress between p0 and p1."""
     if os.path.exists(path):
@@ -160,6 +204,13 @@ def _download(url: str, path: str, progress, p0: float, p1: float, label: str) -
                                  f"מוריד {label}: {done >> 20:,} / {total >> 20:,} MB")
             break
         except Exception as e:
+            if _cert_error(e):                      # retrying will not help; let Windows check it
+                exe = _curl()
+                if not exe:
+                    raise SetupError(f"ההורדה של {label} נכשלה: המחשב לא מאשר את תעודת האבטחה של שרת ההורדות "
+                                     f"(בדרך כלל אנטי-וירוס או רשת ארגונית שבודקים את התעבורה). פרטים: {e}")
+                _curl_download(exe, url, part, progress, p0, p1, label)
+                break
             if attempt == 4:
                 raise SetupError(f"ההורדה של {label} נכשלה: {e}. הריצו שוב כדי להמשיך מאותה נקודה.")
             time.sleep(5 * (attempt + 1))

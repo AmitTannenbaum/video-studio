@@ -5,6 +5,7 @@ pillow>=10.3
 onnx>=1.16
 python-bidi>=0.4.2
 imageio-ffmpeg>=0.5
+truststore>=0.9       # HTTPS checked by Windows itself, like the browser
 # automatic captions: faster-whisper itself is installed by install.bat with
 # --no-deps, because it asks for plain onnxruntime, which would overwrite
 # onnxruntime-directml. These are its other dependencies:

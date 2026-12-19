@@ -1,6 +1,8 @@
 @echo off
 chcp 65001 >nul
 setlocal
+set "WAIT=pause"
+if /i "%~1"=="/quiet" set "WAIT=type nul"
 cd /d "%~dp0"
 title Video Studio - install
 
@@ -23,26 +25,26 @@ if errorlevel 1 (
 where uv >nul 2>nul
 if errorlevel 1 (
   echo  Could not install uv. Check the internet connection and run install.bat again.
-  pause & exit /b 1
+  %WAIT% & exit /b 1
 )
 
 echo  [2/4] Creating Python 3.12 environment...
 if not exist ".venv\Scripts\python.exe" (
   uv venv --python 3.12 .venv
-  if errorlevel 1 ( echo  Failed to create the environment. & pause & exit /b 1 )
+  if errorlevel 1 ( echo  Failed to create the environment. & %WAIT% & exit /b 1 )
 )
 
 echo  [3/4] Installing libraries...
 uv pip install --python .venv\Scripts\python.exe -r requirements.txt onnxruntime-directml
-if errorlevel 1 ( echo  Library install failed. & pause & exit /b 1 )
+if errorlevel 1 ( echo  Library install failed. & %WAIT% & exit /b 1 )
 uv pip install --python .venv\Scripts\python.exe --no-deps "faster-whisper>=1.1"
-if errorlevel 1 ( echo  Library install failed. & pause & exit /b 1 )
+if errorlevel 1 ( echo  Library install failed. & %WAIT% & exit /b 1 )
 
 echo  [4/4] Downloading face models ^(about 1.1 GB, once^)...
 .venv\Scripts\python.exe -m studio.setup_models
-if errorlevel 1 ( echo  Model download failed. Run install.bat again to resume. & pause & exit /b 1 )
+if errorlevel 1 ( echo  Model download failed. Run install.bat again to resume. & %WAIT% & exit /b 1 )
 
 echo.
 echo  Done. Double-click run.bat to open the studio.
 echo.
-pause
+%WAIT%

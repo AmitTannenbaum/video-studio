@@ -1,0 +1,176 @@
+"""The two built-in ComfyUI jobs and how a video is fed to them.
+
+character - Wan 2.2 Animate, automatic character replacement: the person in
+            the video becomes the person in the photo; background, camera and
+            motion stay. (pose + face detection, SAM2 mask, Wan 2.2 Animate 14B fp8)
+edit      - Wan 2.1 VACE 1.3B: the video's outlines (Canny) + a description
+            (+ optional reference picture) -> a re-imagined video.
+
+Both models make 16 fps clips of a few seconds, so a longer video is cut
+into overlapping segments of 81 frames, each one rendered, and joined again.
+"""
+import copy
+import json
+import os
+
+from . import wfconvert
+
+HERE = os.path.join(os.path.dirname(__file__), "templates")
+FPS = 16
+SEG = 81                     # frames per segment (Wan needs 4k+1)
+OVERLAP = 1
+
+RECIPES = {
+    "character": {"template": "wan22_animate_character_replace.json", "title": "החלפת דמות מלאה (Wan 2.2 Animate)"},
+    "edit": {"template": "wan_vace_v2v.json", "title": "עריכה לפי תיאור (Wan VACE)"},
+}
+
+
+def _ui(kind: str) -> dict:
+    with open(os.path.join(HERE, RECIPES[kind]["template"]), encoding="utf-8") as f:
+        ui = json.load(f)
+    if kind == "edit":
+        # the template ships the 14B fp16 model (~32GB VRAM); use the 1.3B
+        # variant that it also carries, which fits a laptop GPU, and turn on
+        # the Canny step so any raw video can be the control video
+        for n in ui["nodes"]:
+            if n["id"] == 106:
+                n["widgets_values"][0] = "wan2.1_vace_1.3B_fp16.safetensors"
+            elif n["id"] == 107:
+                n["widgets_values"][:2] = ["Wan21_CausVid_bidirect2_T2V_1_3B_lora_rank32.safetensors", 0.7]
+            elif n["id"] == 110:
+                n["widgets_values"][0] = "umt5_xxl_fp8_e4m3fn_scaled.safetensors"
+            elif n["id"] == 147:
+                n["mode"] = 0
+    return ui
+
+
+def size_for(src_w: int, src_h: int, vram_gb: float, quality: str = "auto") -> tuple[int, int]:
+    """Output size with the source's shape: ~480p on 8-12GB, ~720p from 16GB."""
+    area = 1280 * 720 if (quality == "high" or (quality == "auto" and vram_gb >= 15.5)) else 832 * 480
+    r = (src_w / src_h) if src_h else 16 / 9
+    h = (area / r) ** 0.5
+    w = h * r
+    return max(256, int(round(w / 16)) * 16), max(256, int(round(h / 16)) * 16)
+
+
+def segments(total: int) -> list[tuple[int, int, int]]:
+    """[(start_frame, frames_to_render, frames_to_skip_at_its_start)].
+    Each later segment re-renders one frame of the previous one (so motion
+    carries over) and drops it when joining."""
+    if total <= SEG:                    # one clip, padded up to 4k+1 frames
+        return [(0, 4 * ((max(total, 1) - 1 + 3) // 4) + 1, 0)]
+    out, start = [], 0
+    while start < total:
+        if start + SEG >= total:
+            s = max(0, total - SEG)
+            out.append((s, SEG, total - s))      # the tail: keep only what is new
+            break
+        out.append((start, SEG, SEG))
+        start += SEG - OVERLAP
+    # turn "keep" into frames to SKIP at the start of each rendered segment
+    res, done = [], 0
+    for s, n, _ in out:
+        skip = done - s if done > s else 0
+        res.append((s, n, skip))
+        done = s + n
+    return res
+
+
+def _find(api: dict, cls: str, title: str = "") -> list[str]:
+    return [k for k, v in api.items() if v["class_type"] == cls
+            and (not title or title.lower() in str(v.get("_meta", {}).get("title", "")).lower())]
+
+
+def _prune(api: dict, keep_outputs: list[str]) -> dict:
+    need, stack = set(), list(keep_outputs)
+    while stack:
+        k = stack.pop()
+        if k in need or k not in api:
+            continue
+        need.add(k)
+        for v in api[k]["inputs"].values():
+            if isinstance(v, list) and len(v) == 2 and isinstance(v[0], str):
+                stack.append(v[0])
+    return {k: v for k, v in api.items() if k in need}
+
+
+def build(kind: str, object_info: dict, *, video: str, image: str = "", prompt: str = "",
+          width: int = 832, height: int = 480, frames: int = SEG) -> dict:
+    """API prompt for one segment. `video`/`image` are names already uploaded
+    to ComfyUI's input folder."""
+    api = wfconvert.convert(_ui(kind), object_info)
+    if kind == "character":
+        main = [k for k in _find(api, "SaveVideo") if ":" not in k]
+        if not main:
+            raise wfconvert.ConvertError("בתבנית אין Save Video ראשי")
+        api = _prune(api, main[:1])
+        api[main[0]]["_meta"]["title"] = "studio_output"
+        for k in _find(api, "VHS_LoadVideo"):
+            api[k]["inputs"].update(video=video, force_rate=0, frame_load_cap=0, skip_first_frames=0,
+                                    select_every_nth=1, custom_width=0, custom_height=0)
+        for k in _find(api, "LoadImage"):
+            api[k]["inputs"]["image"] = image
+        for k, val in ((_find(api, "PrimitiveInt", "width"), width), (_find(api, "PrimitiveInt", "height"), height)):
+            for kk in k:
+                api[kk]["inputs"]["value"] = val
+        for k in _find(api, "CLIPTextEncode", "positive"):
+            api[k]["inputs"]["text"] = prompt or "a person, natural movement, realistic, high quality"
+    else:
+        outs = _find(api, "SaveVideo")
+        if not outs:
+            raise wfconvert.ConvertError("בתבנית אין Save Video")
+        api = _prune(api, outs[:1])
+        api[outs[0]]["_meta"]["title"] = "studio_output"
+        for k in _find(api, "LoadVideo"):
+            api[k]["inputs"]["file"] = video
+        imgs = _find(api, "LoadImage")
+        for k in _find(api, "WanVaceToVideo"):
+            api[k]["inputs"].update(width=width, height=height, length=frames)
+            if not image:
+                api[k]["inputs"].pop("reference_image", None)
+        if image:
+            for k in imgs:
+                api[k]["inputs"]["image"] = image
+        else:
+            for k in imgs:
+                api.pop(k, None)
+        for k in _find(api, "CreateVideo"):
+            api[k]["inputs"]["fps"] = FPS
+        for k in _find(api, "CLIPTextEncode", "positive"):
+            api[k]["inputs"]["text"] = prompt
+    return copy.deepcopy(api)
+
+
+# ---- what the one-click install puts on the computer ----------------------
+HF = "https://huggingface.co/"
+MODELS = {   # (folder under ComfyUI/models, file, url, used by)
+    "character": [
+        ("diffusion_models", "Wan2_2-Animate-14B_fp8_e4m3fn_scaled_KJ.safetensors",
+         HF + "Kijai/WanVideo_comfy_fp8_scaled/resolve/main/Wan22Animate/Wan2_2-Animate-14B_fp8_e4m3fn_scaled_KJ.safetensors"),
+        ("loras", "WanAnimate_relight_lora_fp16.safetensors",
+         HF + "Kijai/WanVideo_comfy/resolve/main/LoRAs/Wan22_relight/WanAnimate_relight_lora_fp16.safetensors"),
+        ("loras", "lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors",
+         HF + "Kijai/WanVideo_comfy/resolve/main/Lightx2v/lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors"),
+        ("clip_vision", "clip_vision_h.safetensors",
+         HF + "Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/clip_vision/clip_vision_h.safetensors"),
+        ("detection", "vitpose-l-wholebody.onnx",
+         HF + "JunkyByte/easy_ViTPose/resolve/main/onnx/wholebody/vitpose-l-wholebody.onnx"),
+        ("detection", "yolov10m.onnx",
+         HF + "Wan-AI/Wan2.2-Animate-14B/resolve/main/process_checkpoint/det/yolov10m.onnx"),
+        ("sam2", "sam2.1_hiera_base_plus.safetensors",
+         HF + "Kijai/sam2-safetensors/resolve/main/sam2.1_hiera_base_plus.safetensors"),
+    ],
+    "edit": [
+        ("diffusion_models", "wan2.1_vace_1.3B_fp16.safetensors",
+         HF + "Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/diffusion_models/wan2.1_vace_1.3B_fp16.safetensors"),
+        ("loras", "Wan21_CausVid_bidirect2_T2V_1_3B_lora_rank32.safetensors",
+         HF + "Kijai/WanVideo_comfy/resolve/main/Wan21_CausVid_bidirect2_T2V_1_3B_lora_rank32.safetensors"),
+    ],
+    "shared": [
+        ("text_encoders", "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+         HF + "Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors"),
+        ("vae", "wan_2.1_vae.safetensors",
+         HF + "Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/vae/wan_2.1_vae.safetensors"),
+    ],
+}

@@ -80,7 +80,30 @@ def _phone_layer(shot: Image.Image, ph: int) -> np.ndarray:
     return text.to_bgra(text.with_shadow(body, pw * 0.05, int(pw * 0.04), 170))
 
 
-def _chip_layer(icon_path: str, name: str, u: float, accent) -> np.ndarray | None:
+STYLES = ("bold", "clean", "pop")
+
+
+def _palette(style: str, accent) -> dict:
+    """Colours of every element for one look. accent is (r,g,b)."""
+    dark = tuple(max(0, int(c * 0.45)) for c in accent)
+    white, ink = (255, 255, 255), (20, 20, 28)
+    if style == "clean":
+        return {"hook_fg": ink, "hook_bg": (255, 255, 255, 240), "ben_fg": accent, "ben_bg": (255, 255, 255, 235),
+                "chip_bg": (255, 255, 255, 230), "chip_fg": ink, "end_top": (250, 250, 252), "end_bot": tuple(
+                    int(255 - (255 - c) * 0.30) for c in accent), "name_fg": ink, "tag_fg": (70, 72, 86),
+                "cta_fg": white, "cta_bg": accent + (255,), "store_fg": (90, 92, 105), "shadow": False, "end_mix": 0.95}
+    if style == "pop":
+        return {"hook_fg": white, "hook_bg": accent + (240,), "ben_fg": white, "ben_bg": (14, 14, 20, 215),
+                "chip_bg": accent + (230,), "chip_fg": white, "end_top": accent, "end_bot": dark,
+                "name_fg": white, "tag_fg": (245, 245, 250), "cta_fg": accent, "cta_bg": (255, 255, 255, 255),
+                "store_fg": (240, 240, 248), "shadow": True, "end_mix": 0.9}
+    return {"hook_fg": white, "hook_bg": (0, 0, 0, 175), "ben_fg": white, "ben_bg": accent + (235,),
+            "chip_bg": (12, 12, 16, 205), "chip_fg": white, "end_top": (16, 14, 20), "end_bot": tuple(
+                int(16 * 0.5 + c * 0.55) for c in accent), "name_fg": white, "tag_fg": (235, 235, 245),
+            "cta_fg": white, "cta_bg": accent + (255,), "store_fg": (225, 225, 235), "shadow": True, "end_mix": 0.72}
+
+
+def _chip_layer(icon_path: str, name: str, u: float, accent, bg=(12, 12, 16, 205), fg=(255, 255, 255)) -> np.ndarray | None:
     """Small 'icon + app name' tag that stays on screen during the footage."""
     if not name.strip():
         return None
@@ -91,7 +114,7 @@ def _chip_layer(icon_path: str, name: str, u: float, accent) -> np.ndarray | Non
     pad = int(u * 1.6)
     W, H = isz + tw + pad * 4, isz + pad * 2
     img = Image.new("RGBA", (W * 2, H * 2), (0, 0, 0, 0))
-    ImageDraw.Draw(img).rounded_rectangle([0, 0, W * 2 - 1, H * 2 - 1], radius=H, fill=(12, 12, 16, 205))
+    ImageDraw.Draw(img).rounded_rectangle([0, 0, W * 2 - 1, H * 2 - 1], radius=H, fill=tuple(bg))
     img = img.resize((W, H), Image.LANCZOS)
     im = _open_image(icon_path) if icon_path else None
     if im is None:
@@ -106,7 +129,7 @@ def _chip_layer(icon_path: str, name: str, u: float, accent) -> np.ndarray | Non
         ic = text.rounded_image(im, isz, isz, isz * 0.225)
     img.alpha_composite(ic, (pad, pad))
     asc, desc = f.getmetrics()
-    ImageDraw.Draw(img).text((isz + pad * 2, (H - asc - desc) // 2), label, font=f, fill=(255, 255, 255, 255))
+    ImageDraw.Draw(img).text((isz + pad * 2, (H - asc - desc) // 2), label, font=f, fill=tuple(fg) + (255,))
     return text.to_bgra(img)
 
 
@@ -131,7 +154,6 @@ def build_ad(src: str, out: str, o: dict, progress=None, cancel=None) -> dict:
     W, H = SIZES.get(o.get("aspect") or "9:16", SIZES["9:16"])
     u = min(W, H * 0.75) / 100.0
     accent = text.hex_rgb(o.get("accent"))
-    acc_bgr = accent[::-1]
     name = (o.get("app_name") or "").strip()
     hook = (o.get("hook") or "").strip()
     benefits = [b.strip() for b in (o.get("benefits") or []) if b and b.strip()][:4]
@@ -141,9 +163,10 @@ def build_ad(src: str, out: str, o: dict, progress=None, cancel=None) -> dict:
     V, S, E, T = p["v"], p["s"], p["e"], p["total"]
 
     # ---- layers, drawn once ------------------------------------------
-    L_hook = text.lines_layer(hook, u * 8.4, W * 0.86, bg=(0, 0, 0, 175), weight=900) if hook else None
-    L_ben = [text.lines_layer(b, u * 6.2, W * 0.82, bg=accent + (235,), weight=800) for b in benefits]
-    L_chip = _chip_layer(o.get("icon") or "", name, u, accent)
+    pal = _palette(o.get("style") if o.get("style") in STYLES else "bold", accent)
+    L_hook = text.lines_layer(hook, u * 8.4, W * 0.86, fg=pal["hook_fg"], bg=pal["hook_bg"], weight=900) if hook else None
+    L_ben = [text.lines_layer(b, u * 6.2, W * 0.82, fg=pal["ben_fg"], bg=pal["ben_bg"], weight=800) for b in benefits]
+    L_chip = _chip_layer(o.get("icon") or "", name, u, accent, pal["chip_bg"], pal["chip_fg"])
     shots = [im for im in (_open_image(s) for s in (o.get("screenshots") or [])) if im is not None]
     ph = int(H * (0.60 if H > W else 0.72))
     L_phones = [_phone_layer(s, ph) for s in shots]
@@ -154,16 +177,17 @@ def build_ad(src: str, out: str, o: dict, progress=None, cancel=None) -> dict:
     L_caps = [text.lines_layer(c, u * 6.4, W * 0.84, weight=900) if c else None for c in cap_txt[:len(shots)]]
     isz = int(u * 30)
     L_icon = _icon_layer(o.get("icon") or "", name, isz, accent)
-    L_name = text.lines_layer(name, u * 9.6, W * 0.86, weight=900) if name else None
-    L_tag = text.lines_layer(tagline, u * 5.0, W * 0.8, weight=500, fg=(235, 235, 245)) if tagline else None
-    L_cta = text.lines_layer(cta, u * 6.6, W * 0.8, bg=accent + (255,), weight=900, radius=0.5)
+    L_name = text.lines_layer(name, u * 9.6, W * 0.86, weight=900, fg=pal["name_fg"], shadow=pal["shadow"]) if name else None
+    L_tag = text.lines_layer(tagline, u * 5.0, W * 0.8, weight=500, fg=pal["tag_fg"], shadow=pal["shadow"]) if tagline else None
+    L_cta = text.lines_layer(cta, u * 6.6, W * 0.8, fg=pal["cta_fg"], bg=pal["cta_bg"], weight=900, radius=0.5)
     stores = {"ios": ["App Store"], "android": ["Google Play"], "both": ["App Store", "Google Play"]}.get(
         o.get("store") or "both", [])
     L_store = text.lines_layer("   |   ".join(stores), u * 3.9, W * 0.9, weight=600,
-                               fg=(225, 225, 235)) if stores else None
+                               fg=pal["store_fg"], shadow=pal["shadow"]) if stores else None
     grad = np.zeros((H, W, 3), np.float32)              # end card backdrop: dark -> accent glow
     yy = np.linspace(0, 1, H, dtype=np.float32)[:, None, None]
-    grad[:] = np.array([14, 12, 16], np.float32) * (1 - yy * 0.5) + np.array(acc_bgr, np.float32) * (yy * 0.55)
+    top, bot = np.array(pal["end_top"][::-1], np.float32), np.array(pal["end_bot"][::-1], np.float32)
+    grad[:] = top * (1 - yy) + bot * yy
     grad = grad.astype(np.uint8)
     shade_h = int(H * 0.42)                             # darker bottom, so captions read on any footage
     shade = (np.linspace(0, 0.55, shade_h, dtype=np.float32) ** 1.4)[:, None, None]
@@ -197,7 +221,8 @@ def build_ad(src: str, out: str, o: dict, progress=None, cancel=None) -> dict:
                 frame = cv2.addWeighted(frame, 1 - kb, soft, kb, 0)
                 ke = _smooth((t - (V + S - 0.3)) / 0.6)
                 if ke > 0:
-                    frame = cv2.addWeighted(frame, 1 - 0.72 * ke, grad, 0.72 * ke, 0)
+                    mix = pal["end_mix"] * ke
+                    frame = cv2.addWeighted(frame, 1 - mix, grad, mix, 0)
             if t < V + 0.3:                             # ---- footage: hook, benefits, app tag
                 k = 1 - kb
                 roi = frame[H - shade_h:]
@@ -248,7 +273,7 @@ def build_ad(src: str, out: str, o: dict, progress=None, cancel=None) -> dict:
     finally:
         frames.close()
     _sound(tmp, src, out, o, T, p["start"], info["has_audio"])
-    return {"width": W, "height": H, "duration": round(T, 2), "sections": {k: round(p[k], 2) for k in "vse"}}
+    return {"width": W, "height": H, "duration": round(T, 2), "style": o.get("style") or "bold", "sections": {k: round(p[k], 2) for k in "vse"}}
 
 
 def _sound(video: str, src: str, out: str, o: dict, T: float, start: float, src_has_audio: bool) -> None:

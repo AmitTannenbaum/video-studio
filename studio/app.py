@@ -9,7 +9,9 @@ import webbrowser
 
 from flask import Flask, abort, jsonify, request, send_from_directory
 
-from . import ad, comfy, edit, faceswap, ff, hw
+import atexit
+
+from . import ad, comfy, edit, faceswap, ff, hw, setup_comfy
 from .jobs import Jobs
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -97,9 +99,17 @@ def _flow_state(kind: str) -> dict:
         return {"ready": False, "error": str(e)}
 
 
+def _bundle_state() -> dict:
+    kinds = comfy.installed_kinds() if comfy.bundle_ready() else []
+    running = any(j["kind"] == "setup" and j["status"] in ("queued", "running") for j in jobs.list())
+    st = setup_comfy.check(["character", "edit"])
+    return {"installed": kinds, "installing": running, "problems": st["problems"], "warnings": st["warnings"],
+            "free_gb": st["free_gb"], "need_gb": st["need_gb"], "ram_gb": st["ram_gb"]}
+
+
 @app.get("/api/status")
 def status():
-    return jsonify(hw=hw.summary(), comfy=comfy.find(_settings().get("comfy_url", "")),
+    return jsonify(hw=hw.summary(), comfy=comfy.find(_settings().get("comfy_url", "")), bundle=_bundle_state(),
                    comfy_url=_settings().get("comfy_url", ""),
                    models_missing=faceswap.missing_models(MODELS),
                    extras_missing=[m for m in faceswap.missing_models(MODELS, False)
@@ -152,6 +162,20 @@ def workflow_delete(kind: str):
     if os.path.exists(p):
         os.remove(p)
     return jsonify(ok=True)
+
+
+@app.post("/api/setup-comfy")
+def setup_start():
+    st = _bundle_state()
+    if st["installing"]:
+        return _err("ההתקנה כבר רצה")
+    if st["problems"]:
+        return _err(" ".join(st["problems"]))
+
+    def fn(progress, cancel):
+        return setup_comfy.install(["character", "edit"], progress, cancel)
+    j = jobs.add("setup", "התקנת מנוע מלא (ComfyUI + Wan)", fn, "")
+    return jsonify(_public(j))
 
 
 @app.post("/api/upload")
@@ -232,15 +256,21 @@ def job_create():
             return _err("יש לאשר שיש לכם זכות להשתמש בסרטון ובדמות")
         if o.get("engine") == "wan":
             flow = os.path.join(FLOWS, FLOW_KINDS["character"])
-            if not os.path.exists(flow):
-                return _err("עוד לא נטען workflow להחלפת דמות מלאה. ראו לשונית 'מנוע והגדרות'.")
-            if not comfy.find(_settings().get("comfy_url", "")):
-                return _err("ComfyUI לא רץ במחשב. הפעילו אותו ונסו שוב.")
             prompt, url = (o.get("prompt") or "").strip(), _settings().get("comfy_url", "")
+            quality, max_s = o.get("quality") or "auto", float(o.get("max_seconds") or 0)
+            if os.path.exists(flow):            # the user's own workflow wins
 
-            def fn(progress, cancel):
-                return _finish(out, comfy.run(flow, out, video=video, image=refs[0], prompt=prompt, url=url,
-                                              progress=progress, cancel=cancel))
+                def fn(progress, cancel):
+                    return _finish(out, comfy.run(flow, out, video=video, image=refs[0], prompt=prompt, url=url,
+                                                  progress=progress, cancel=cancel))
+            elif "character" in comfy.installed_kinds() and comfy.bundle_ready():
+
+                def fn(progress, cancel):
+                    return _finish(out, comfy.run_recipe("character", out, video=video, image=refs[0], prompt=prompt,
+                                                         url=url, quality=quality, max_seconds=max_s,
+                                                         progress=progress, cancel=cancel))
+            else:
+                return _err("המנוע המלא עוד לא הותקן. בלשונית 'מנוע והגדרות' לחצו 'התקן מנוע מלא'.")
             title = "החלפת דמות מלאה (Wan)"
         else:
             if faceswap.missing_models(MODELS):
@@ -256,11 +286,13 @@ def job_create():
             if enhance and "gfpgan_1.4.onnx" in faceswap.missing_models(MODELS, False):
                 enhance = 0.0
             side = int(o.get("max_side") or 1920)
+            boost = int(o.get("boost") or 0)
+            boost = boost if boost in (0, 1, 2, 4) else 0
 
             def fn(progress, cancel):
                 return _finish(out, faceswap.swap_video(
                     MODELS, video, refs, out, target=target, target_embedding=temb, enhance=enhance,
-                    occlusion=o.get("occlusion", True) is not False, max_side=side,
+                    occlusion=o.get("occlusion", True) is not False, max_side=side, boost=boost,
                     progress=progress, cancel=cancel))
             title = "החלפת פנים"
 
@@ -273,15 +305,21 @@ def job_create():
             flow = os.path.join(FLOWS, FLOW_KINDS["edit"])
             if not prompt:
                 return _err("כתבו מה לשנות בסרטון")
-            if not os.path.exists(flow):
-                return _err("עוד לא נטען workflow לעריכה בעזרת AI. ראו לשונית 'מנוע והגדרות'.")
-            if not comfy.find(_settings().get("comfy_url", "")):
-                return _err("ComfyUI לא רץ במחשב. הפעילו אותו ונסו שוב.")
             url, img = _settings().get("comfy_url", ""), _path(o.get("image"), IMAGE)
+            quality, max_s = o.get("quality") or "auto", float(o.get("max_seconds") or 0)
+            if os.path.exists(flow):
 
-            def fn(progress, cancel):
-                return _finish(out, comfy.run(flow, out, video=video, image=img, prompt=prompt, url=url,
-                                              progress=progress, cancel=cancel))
+                def fn(progress, cancel):
+                    return _finish(out, comfy.run(flow, out, video=video, image=img, prompt=prompt, url=url,
+                                                  progress=progress, cancel=cancel))
+            elif "edit" in comfy.installed_kinds() and comfy.bundle_ready():
+
+                def fn(progress, cancel):
+                    return _finish(out, comfy.run_recipe("edit", out, video=video, image=img, prompt=prompt, url=url,
+                                                         quality=quality, max_seconds=max_s,
+                                                         progress=progress, cancel=cancel))
+            else:
+                return _err("המנוע המלא עוד לא הותקן. בלשונית 'מנוע והגדרות' לחצו 'התקן מנוע מלא'.")
             title = "עריכת AI: " + prompt[:40]
         else:
             def fn(progress, cancel):
@@ -292,14 +330,24 @@ def job_create():
         if not (o.get("app_name") or "").strip():
             return _err("כתבו את שם האפליקציה")
         opts = {k: o.get(k) for k in ("aspect", "duration", "start", "app_name", "hook", "benefits", "cta",
-                                      "tagline", "store", "accent", "fit", "audio", "volume")}
+                                      "tagline", "store", "accent", "fit", "audio", "volume", "style")}
         opts["icon"] = _path(o.get("icon"), IMAGE)
         opts["screenshots"] = [p for p in (_path(t, IMAGE) for t in (o.get("screenshots") or [])[:5]) if p]
         opts["music"] = _path(o.get("music"), AUDIO + VIDEO)
 
-        def fn(progress, cancel):
-            return _finish(out, ad.build_ad(video, out, opts, progress, cancel))
-        title = "פרסומת: " + opts["app_name"].strip()[:40]
+        names = {"bold": "נועז", "clean": "נקי", "pop": "צבעוני"}
+        styles = list(ad.STYLES) if o.get("variants") else [o.get("style") if o.get("style") in ad.STYLES else "bold"]
+        made = []
+        for st in styles:               # A/B: one job per look, same message
+            name = _out_name("ad")
+            path = os.path.join(OUT, name)
+            op = dict(opts, style=st)
+
+            def fn(progress, cancel, op=op, path=path):
+                return _finish(path, ad.build_ad(video, path, op, progress, cancel))
+            label = f" ({names[st]})" if len(styles) > 1 else ""
+            made.append(jobs.add("ad", "פרסומת: " + opts["app_name"].strip()[:40] + label, fn, name))
+        return jsonify(_public(made[0]))
     else:
         return _err("סוג משימה לא מוכר")
 
@@ -309,7 +357,7 @@ def job_create():
 def _public(j: dict) -> dict:
     d = {k: j.get(k) for k in ("id", "kind", "title", "status", "progress", "message", "created", "error",
                                "result", "seconds")}
-    if j["status"] == "done" and os.path.exists(os.path.join(OUT, j["output"])):
+    if j["status"] == "done" and j["output"] and os.path.exists(os.path.join(OUT, j["output"])):
         d.update(token="o:" + j["output"], url="/media/o/" + j["output"],
                  thumb="/media/o/" + j["output"][:-4] + ".jpg")
     return d
@@ -331,7 +379,7 @@ def job_delete(jid: str):
     if not j:
         return _err("אי אפשר למחוק משימה שרצה עכשיו")
     for p in (os.path.join(OUT, j["output"]), os.path.join(OUT, j["output"][:-4] + ".jpg")):
-        if os.path.exists(p):
+        if j["output"] and os.path.exists(p):
             os.remove(p)
     return jsonify(ok=True)
 
@@ -342,6 +390,7 @@ def main():
     print(f"\n  Video Studio is running:  {url}\n  (close this window to stop)\n")
     if not os.environ.get("STUDIO_NO_BROWSER"):
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    atexit.register(comfy.stop_bundled)
     app.run(host="127.0.0.1", port=port, threaded=True, debug=False)
 
 

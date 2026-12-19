@@ -128,15 +128,19 @@ for bad in ("http://example.com:8188", "https://127.0.0.1:8188", "http://192.168
         check("comfy refuses non-local " + bad, True)
 try:
     comfy.check_workflow({"nodes": [], "links": []})
-    check("comfy explains UI-format export", False)
-except comfy.ComfyError as e:
-    check("comfy explains UI-format export", "Export (API)" in str(e))
+    check("comfy accepts editor-format workflows", True)
+except comfy.ComfyError:
+    check("comfy accepts editor-format workflows", False)
 srv.shutdown()
 
 # ---- web app ------------------------------------------------------------
 from studio import app as webapp  # noqa: E402
 
 c = webapp.app.test_client()
+st = c.get("/api/status").get_json()
+check("status reports the full-engine install state", "bundle" in st and st["bundle"]["installed"] == []
+      and any("NVIDIA" in p for p in st["bundle"]["problems"]), st.get("bundle"))
+check("install refuses without an NVIDIA card", c.post("/api/setup-comfy").status_code == 400)
 check("refuses foreign Host", c.get("/", headers={"Host": "evil.example"}).status_code == 403)
 check("refuses foreign Origin", c.post("/api/jobs", json={}, headers={"Origin": "http://evil.example"}).status_code == 403)
 with open(VID, "rb") as f:
@@ -156,6 +160,8 @@ png = io.BytesIO(__import__("cv2").imencode(".png", __import__("numpy").zeros((8
 im = c.post("/api/upload", data={"file": (png, "face.png")}).get_json()
 r = c.post("/api/jobs", json={"type": "swap", "video": up["token"], "images": [im["token"]]})
 check("swap needs consent", r.status_code == 400 and "זכות" in r.get_json()["error"], r.get_json())
+r = c.post("/api/jobs", json={"type": "swap", "video": up["token"], "images": [im["token"]], "consent": True, "engine": "wan"})
+check("full swap explains it is not installed", r.status_code == 400 and "התקן מנוע מלא" in r.get_json()["error"], r.get_json())
 check("ad needs app name", c.post("/api/jobs", json={"type": "ad", "video": up["token"]}).status_code == 400)
 
 # ---- faces (only with models) ------------------------------------------

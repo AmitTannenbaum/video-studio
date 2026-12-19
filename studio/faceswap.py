@@ -181,24 +181,39 @@ class FaceEngine:
         return e / np.linalg.norm(e)
 
     # ---- swap one face -----------------------------------------------
-    def swap_face(self, frame: np.ndarray, kps: np.ndarray, ident: np.ndarray,
-                  enhance: float = 0.0, occlusion: bool = True) -> None:
-        """Replace the face at `kps` in `frame`, in place."""
-        M = umeyama(kps, ARC128)
-        crop = cv2.warpAffine(frame, M, (128, 128), borderMode=cv2.BORDER_REPLICATE)
-        latent = ident.reshape(1, -1) @ self.emap
-        latent = (latent / np.linalg.norm(latent)).astype(np.float32)
+    def _swap128(self, crop: np.ndarray, latent: np.ndarray) -> np.ndarray:
         blob = cv2.dnn.blobFromImage(crop, 1 / 255.0, (128, 128), (0, 0, 0), swapRB=True)
         out = self.swp.run(None, {"target": blob, "source": latent})[0][0]
-        fake = cv2.cvtColor((out.transpose(1, 2, 0).clip(0, 1) * 255).astype(np.uint8), cv2.COLOR_RGB2BGR)
-        mask = self.mask128
+        return cv2.cvtColor((out.transpose(1, 2, 0).clip(0, 1) * 255).astype(np.uint8), cv2.COLOR_RGB2BGR)
+
+    def swap_face(self, frame: np.ndarray, kps: np.ndarray, ident: np.ndarray,
+                  enhance: float = 0.0, occlusion: bool = True, boost: int = 1) -> None:
+        """Replace the face at `kps` in `frame`, in place. boost 2 or 4 runs
+        the 128px swapper on boost^2 interleaved sub-images of a bigger crop
+        (each one is the whole face, shifted by a sub-pixel) and weaves the
+        results back together: a 256 / 512 px face instead of 128."""
+        boost = boost if boost in (1, 2, 4) else 1
+        size = 128 * boost
+        M = umeyama(kps, ARC128 * boost)
+        crop = cv2.warpAffine(frame, M, (size, size), flags=cv2.INTER_AREA if boost == 1 else cv2.INTER_CUBIC,
+                              borderMode=cv2.BORDER_REPLICATE)
+        latent = ident.reshape(1, -1) @ self.emap
+        latent = (latent / np.linalg.norm(latent)).astype(np.float32)
+        if boost == 1:
+            fake = self._swap128(crop, latent)
+        else:
+            tiles = crop.reshape(128, boost, 128, boost, 3).transpose(1, 3, 0, 2, 4).reshape(boost * boost, 128, 128, 3)
+            outs = np.stack([self._swap128(np.ascontiguousarray(t), latent) for t in tiles])
+            fake = outs.reshape(boost, boost, 128, 128, 3).transpose(2, 0, 3, 1, 4).reshape(size, size, 3)
+        mask = self.mask128 if boost == 1 else cv2.resize(self.mask128, (size, size))
+        base_mask = mask
         if occlusion and self.occ is not None:
             x = cv2.resize(crop, (256, 256)).astype(np.float32)[None] / 255.0
             o = self.occ.run(None, {self.occ.get_inputs()[0].name: x})[0][0, :, :, 0].clip(0, 1)
-            o = cv2.resize(o, (128, 128))
-            o = ((cv2.GaussianBlur(o, (0, 0), 2.5).clip(0.5, 1) - 0.5) * 2)
+            o = cv2.resize(o, (size, size))
+            o = ((cv2.GaussianBlur(o, (0, 0), 2.5 * boost).clip(0.5, 1) - 0.5) * 2)
             mask = np.minimum(mask, o)
-        self._paste(frame, fake, mask, M, 128)
+        self._paste(frame, fake, mask, M, size)
         if enhance > 0 and self.enh is not None:
             M5 = umeyama(kps, FFHQ512)
             c5 = cv2.warpAffine(frame, M5, (512, 512), borderMode=cv2.BORDER_REPLICATE)
@@ -206,9 +221,9 @@ class FaceEngine:
             r = self.enh.run(None, {self.enh.get_inputs()[0].name: b})[0][0]
             r = cv2.cvtColor(((r.transpose(1, 2, 0).clip(-1, 1) + 1) * 127.5).astype(np.uint8), cv2.COLOR_RGB2BGR)
             m5 = self.mask512 * float(min(1.0, enhance))
-            if mask is not self.mask128:        # keep hands/hair that cover the face
+            if mask is not base_mask:           # keep hands/hair that cover the face
                 m5 = np.minimum(m5, cv2.warpAffine(
-                    mask, _compose(M5, cv2.invertAffineTransform(M)), (512, 512)) + (1 - self.mask128.max()))
+                    mask, _compose(M5, cv2.invertAffineTransform(M)), (512, 512)) + (1 - base_mask.max()))
             self._paste(frame, r, m5, M5, 512)
 
     @staticmethod
@@ -229,6 +244,14 @@ class FaceEngine:
         m = cv2.warpAffine(mask, IMr, dsize, flags=cv2.INTER_LINEAR, borderValue=0.0)[..., None]
         roi = frame[y1:y2, x1:x2]
         roi[:] = (p.astype(np.float32) * m + roi.astype(np.float32) * (1 - m)).astype(np.uint8)
+
+
+def auto_boost(kps: np.ndarray) -> int:
+    """Swap resolution worth spending on a face of this size in the frame:
+    the eye-to-mouth span is ~40% of the 128px swap crop."""
+    span = float(np.linalg.norm(kps[[0, 1]].mean(0) - kps[[3, 4]].mean(0)))
+    face = span / 0.32
+    return 1 if face < 170 else 2 if face < 360 else 4
 
 
 def _compose(A: np.ndarray, B: np.ndarray) -> np.ndarray:
@@ -293,9 +316,10 @@ def find_people(models_dir: str, video: str, out_dir: str, samples: int = 10) ->
 
 # ---- the whole video -----------------------------------------------------
 def swap_video(models_dir: str, video: str, refs: list[str], out: str, *, target="largest",
-               target_embedding=None, enhance: float = 0.0, occlusion: bool = True,
+               target_embedding=None, enhance: float = 0.0, occlusion: bool = True, boost: int = 0,
                max_side: int = 1920, progress=None, cancel=None) -> dict:
-    """target: 'largest' | 'all' | 'person' (with target_embedding)."""
+    """target: 'largest' | 'all' | 'person' (with target_embedding).
+    boost: 1/2/4 = 128/256/512 px swap; 0 = pick per face by its size."""
     eng = engine(models_dir)
     imgs = [im for im in (cv2.imdecode(np.fromfile(p, np.uint8), cv2.IMREAD_COLOR) for p in refs) if im is not None]
     ident = eng.identity(imgs)
@@ -351,7 +375,8 @@ def swap_video(models_dir: str, video: str, refs: list[str], out: str, *, target
                         new_tracks.append(t)
             tracks, prev_gray = new_tracks, gray
             for f in tracks:
-                eng.swap_face(frame, f["kps"], ident, enhance=enhance, occlusion=occlusion)
+                b = boost or auto_boost(f["kps"])
+                eng.swap_face(frame, f["kps"], ident, enhance=enhance, occlusion=occlusion, boost=b)
                 swapped += 1
             wr.write(frame)
             n += 1

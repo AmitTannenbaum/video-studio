@@ -1,0 +1,215 @@
+"""Converter + recipe tests (no GPU, no real ComfyUI):  python tests/test_convert.py"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+from studio import comfy, ff, recipes, wfconvert as wc  # noqa: E402
+
+fails = []
+
+
+def check(name, cond, info=""):
+    print(("  ok   " if cond else "  FAIL ") + name + (f"  ({info})" if info and not cond else ""))
+    if not cond:
+        fails.append(name)
+
+
+# ---- widget mapping against a realistic object_info ------------------------
+OI = {
+    "KSampler": {"input": {"required": {
+        "model": ["MODEL"], "seed": ["INT", {"default": 0, "control_after_generate": True}],
+        "steps": ["INT", {"default": 20}], "cfg": ["FLOAT", {"default": 8.0}],
+        "sampler_name": [["euler", "uni_pc"]], "scheduler": [["simple", "karras"]],
+        "positive": ["CONDITIONING"], "negative": ["CONDITIONING"], "latent_image": ["LATENT"],
+        "denoise": ["FLOAT", {"default": 1.0}]}},
+        "input_order": {"required": ["model", "seed", "steps", "cfg", "sampler_name", "scheduler", "positive",
+                                     "negative", "latent_image", "denoise"]}, "output": ["LATENT"]},
+    "LoadImage": {"input": {"required": {"image": [["a.png", "b.png"], {"image_upload": True}]}}, "output": ["IMAGE", "MASK"]},
+    "SaveVideo": {"input": {"required": {"video": ["VIDEO"], "filename_prefix": ["STRING", {"default": "video/ComfyUI"}],
+                                         "format": ["COMFY_DYNAMICCOMBO_V3", {"options": [
+                                             {"key": "auto", "inputs": {"required": {"codec": ["COMFY_DYNAMICCOMBO_V3", {"options": [
+                                                 {"key": "auto", "inputs": {}}, {"key": "h264", "inputs": {"optional": {}}}]}]}}},
+                                             {"key": "mp4", "inputs": {"required": {}}}]}]}},
+                  "input_order": {"required": ["video", "filename_prefix", "format"]}, "output_node": True, "output": []},
+    "Enc": {"input": {"required": {"clip": ["CLIP"], "text": ["STRING", {"multiline": True}]}}, "output": ["CONDITIONING"]},
+    "Clip": {"input": {"required": {"name": [["c.safetensors"]]}}, "output": ["CLIP"]},
+    "Make": {"input": {"required": {"cond": ["CONDITIONING"], "image": ["IMAGE"], "width": ["INT", {"default": 64}]}}, "output": ["VIDEO"]},
+    "Int": {"input": {"required": {"value": ["INT", {"control_after_generate": True}]}}, "output": ["INT"]},
+}
+m = wc.map_widgets(OI["KSampler"], [123, "randomize", 6, 1.0, "uni_pc", "simple", 0.8])
+check("control_after_generate skipped", m == {"seed": 123, "steps": 6, "cfg": 1.0, "sampler_name": "uni_pc",
+                                               "scheduler": "simple", "denoise": 0.8}, m)
+check("upload widget skipped", wc.map_widgets(OI["LoadImage"], ["b.png", "image"]) == {"image": "b.png"})
+m = wc.map_widgets(OI["SaveVideo"], ["vid/x", "auto", "auto"])
+check("dynamic combo nests its child", m == {"filename_prefix": "vid/x", "format": "auto", "format.codec": "auto"}, m)
+inp = {"filename_prefix": "x"}
+wc.fill_defaults(OI["SaveVideo"], inp)
+check("defaults fill dynamic combos", inp == {"filename_prefix": "x", "format": "auto", "format.codec": "auto"}, inp)
+
+# a graph with a subgraph (promoted widget, unbound input), a reroute and a bypassed node
+SUB = {"id": "sub-1", "name": "S",
+       "inputs": [{"name": "image", "linkIds": [101]}, {"name": "width", "linkIds": [102]}, {"name": "text", "linkIds": [103]}],
+       "outputs": [{"name": "VIDEO", "linkIds": [104]}],
+       "nodes": [
+           {"id": 1, "type": "Clip", "widgets_values": ["c.safetensors"], "inputs": [], "outputs": [{"type": "CLIP"}]},
+           {"id": 2, "type": "Enc", "title": "Positive", "widgets_values": ["inner default"],
+            "inputs": [{"name": "clip", "link": 100}, {"name": "text", "link": 103, "widget": {"name": "text"}}]},
+           {"id": 3, "type": "Make", "widgets_values": [64],
+            "inputs": [{"name": "cond", "link": 105}, {"name": "image", "link": 101}, {"name": "width", "link": 102, "widget": {"name": "width"}}]},
+       ],
+       "links": [{"id": 100, "origin_id": 1, "origin_slot": 0, "target_id": 2, "target_slot": 0},
+                 {"id": 101, "origin_id": -10, "origin_slot": 0, "target_id": 3, "target_slot": 1},
+                 {"id": 102, "origin_id": -10, "origin_slot": 1, "target_id": 3, "target_slot": 2},
+                 {"id": 103, "origin_id": -10, "origin_slot": 2, "target_id": 2, "target_slot": 1},
+                 {"id": 105, "origin_id": 2, "origin_slot": 0, "target_id": 3, "target_slot": 0},
+                 {"id": 104, "origin_id": 3, "origin_slot": 0, "target_id": -20, "target_slot": 0}]}
+UI = {"nodes": [
+    {"id": 10, "type": "LoadImage", "title": "Reference Image", "widgets_values": ["a.png", "image"], "outputs": [{"type": "IMAGE"}, {"type": "MASK"}]},
+    {"id": 11, "type": "Reroute", "inputs": [{"name": "", "link": 1}], "outputs": [{"type": "IMAGE"}]},
+    {"id": 12, "type": "sub-1", "inputs": [{"name": "image", "link": 2}], "widgets_values": [512],
+     "properties": {"proxyWidgets": [["-1", "width"], ["-1", "text"]]}},
+    {"id": 13, "type": "SaveVideo", "widgets_values": ["out/x", "auto", "auto"], "inputs": [{"name": "video", "link": 3}]},
+    {"id": 14, "type": "MarkdownNote", "widgets_values": ["hi"]},
+    {"id": 15, "type": "SaveVideo", "mode": 2, "widgets_values": ["muted", "auto", "auto"], "inputs": [{"name": "video", "link": None}]},
+], "links": [[1, 10, 0, 11, 0, "IMAGE"], [2, 11, 0, 12, 0, "IMAGE"], [3, 12, 0, 13, 0, "VIDEO"]],
+    "definitions": {"subgraphs": [SUB]}}
+api = wc.convert(UI, OI)
+check("subgraph flattened with prefixed ids", set(api) == {"10", "12:1", "12:2", "12:3", "13"}, sorted(api))
+check("reroute resolved", api["12:3"]["inputs"]["image"] == ["10", 0], api.get("12:3"))
+check("promoted widget value bound", api["12:3"]["inputs"]["width"] == 512, api.get("12:3"))
+check("unbound promoted input keeps inner value", api["12:2"]["inputs"]["text"] == "inner default", api.get("12:2"))
+check("output wired through the subgraph", api["13"]["inputs"]["video"] == ["12:3", 0], api.get("13"))
+check("titles kept", api["10"]["_meta"]["title"] == "Reference Image")
+try:
+    wc.convert({"nodes": [{"id": 1, "type": "Nope", "widgets_values": []}], "links": []}, {})
+    check("no output node is an error", False)
+except wc.ConvertError:
+    check("no output node is an error", True)
+
+
+# ---- the two bundled templates: structure ---------------------------------
+def fake_info(ui: dict) -> dict:
+    """object_info shaped after the template itself (names as wired there)."""
+    subs = {s["id"] for s in (ui.get("definitions") or {}).get("subgraphs", [])}
+    nodes = ui["nodes"] + [n for s in (ui.get("definitions") or {}).get("subgraphs", []) for n in s["nodes"]]
+    real = {"PrimitiveInt": ["value"], "LoadImage": ["image"], "LoadVideo": ["file"], "CLIPTextEncode": ["text"],
+            "CreateVideo": ["fps"], "WanVaceToVideo": ["width", "height", "length", "batch_size", "strength"]}
+    oi = {}
+    for n in nodes:
+        t = n["type"]
+        if t in subs or t in wc.VIRTUAL:
+            continue
+        req = {i["name"]: [i.get("type") or "*"] for i in n.get("inputs") or [] if not i.get("widget")}
+        wv = n.get("widgets_values")
+        if isinstance(wv, dict):
+            for k in wv:
+                req.setdefault(k, ["STRING", {}])
+        else:
+            names = real.get(t) or [i["widget"]["name"] for i in n.get("inputs") or [] if i.get("widget")]
+            vals = [v for v in (wv or []) if not (isinstance(v, str) and v in wc.CONTROL)]
+            if t in ("LoadImage", "LoadVideo"):
+                vals = vals[:1]
+            for j, v in enumerate(vals):
+                req.setdefault(names[j] if j < len(names) else f"w{j}", ["STRING", {}])
+        oi.setdefault(t, {"input": {"required": {}}, "output_node": t in ("SaveVideo",)})["input"]["required"].update(req)
+    return oi
+
+
+for kind in ("character", "edit"):
+    ui = recipes._ui(kind)
+    oi = fake_info(ui)
+    api = recipes.build(kind, oi, video="seg.mp4", image="ref.png" if kind == "character" else "", prompt="a knight",
+                        width=480, height=848, frames=81)
+    dangling = [(k, n) for k, v in api.items() for n, x in v["inputs"].items()
+                if isinstance(x, list) and len(x) == 2 and isinstance(x[0], str) and x[0] not in api]
+    outs = [k for k, v in api.items() if v["class_type"] == "SaveVideo"]
+    check(f"{kind}: no dangling links", not dangling, dangling)
+    check(f"{kind}: exactly one output, marked", len(outs) == 1 and api[outs[0]]["_meta"]["title"] == "studio_output", outs)
+    if kind == "character":
+        v = [x for x in api.values() if x["class_type"] == "VHS_LoadVideo"]
+        check("character: video fed, no frame cap", v and v[0]["inputs"]["video"] == "seg.mp4" and v[0]["inputs"]["frame_load_cap"] == 0)
+        check("character: reference image fed", any(x["inputs"].get("image") == "ref.png" for x in api.values() if x["class_type"] == "LoadImage"))
+        wh = sorted((x["_meta"]["title"], x["inputs"]["value"]) for x in api.values() if x["class_type"] == "PrimitiveInt" and x["_meta"]["title"] in ("Width", "Height"))
+        check("character: size follows the video", wh == [("Height", 848), ("Width", 480)], wh)
+        check("character: prompt fed", any(x["inputs"].get("text") == "a knight" for x in api.values() if x["class_type"] == "CLIPTextEncode"))
+        check("character: pose + mask nodes kept", {"PoseAndFaceDetection", "Sam2Segmentation", "WanAnimateToVideo"} <= {x["class_type"] for x in api.values()})
+    else:
+        types = {x["class_type"] for x in api.values()}
+        check("edit: Canny turned on", "Canny" in types, types)
+        check("edit: 1.3B model chosen", any(x["inputs"].get("unet_name", x["inputs"].get("w0")) == "wan2.1_vace_1.3B_fp16.safetensors"
+                                            for x in api.values() if x["class_type"] == "UNETLoader"))
+        check("edit: no reference image -> LoadImage dropped", "LoadImage" not in types)
+        vace = [x for x in api.values() if x["class_type"] == "WanVaceToVideo"][0]["inputs"]
+        check("edit: size + length set", (vace["width"], vace["height"], vace["length"]) == (480, 848, 81), vace)
+
+# ---- segmented run against a fake ComfyUI --------------------------------
+TMP = tempfile.mkdtemp(prefix="studio-conv-")
+SRC = os.path.join(TMP, "src.mp4")
+subprocess.run([ff.exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30",
+                "-f", "lavfi", "-i", "sine=frequency=300", "-t", "7", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-shortest", SRC], check=True)
+CLIP = os.path.join(TMP, "clip.mp4")      # what the fake "model" returns: 81 frames, silent
+subprocess.run([ff.exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=848x480:rate=16",
+                "-frames:v", "81", "-c:v", "libx264", "-pix_fmt", "yuv420p", CLIP], check=True)
+OI_CHAR = fake_info(recipes._ui("character"))
+for c in ("WanAnimateToVideo", "VHS_LoadVideo", "PoseAndFaceDetection", "Sam2Segmentation"):
+    OI_CHAR.setdefault(c, {"input": {"required": {}}})
+seen = {"prompts": 0, "uploads": 0}
+
+
+class Fake(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _send(self, b, ctype="application/json"):
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_GET(self):
+        if self.path == "/system_stats":
+            self._send(json.dumps({"devices": [{"name": "cuda:0 Fake", "vram_total": 8 * 2 ** 30}]}).encode())
+        elif self.path == "/object_info":
+            self._send(json.dumps(OI_CHAR).encode())
+        elif self.path.startswith("/history/"):
+            pid = self.path.split("/")[-1]
+            self._send(json.dumps({pid: {"status": {"status_str": "success", "completed": True}, "outputs": {
+                "19": {"images": [{"filename": "res.mp4", "subfolder": "", "type": "output"}]}}}}).encode())
+        elif self.path.startswith("/view?"):
+            with open(CLIP, "rb") as f:
+                self._send(f.read(), "video/mp4")
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path == "/upload/image":
+            seen["uploads"] += 1
+            self._send(json.dumps({"name": f"up{seen['uploads']}.mp4", "subfolder": ""}).encode())
+        elif self.path == "/prompt":
+            seen["prompts"] += 1
+            seen["last"] = json.loads(body)["prompt"]
+            self._send(json.dumps({"prompt_id": f"p{seen['prompts']}"}).encode())
+
+
+srv = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+img = os.path.join(TMP, "ref.png")
+ff.imwrite(img, __import__("numpy").zeros((64, 64, 3), "uint8"))
+out = os.path.join(TMP, "out.mp4")
+res = comfy.run_recipe("character", out, video=SRC, image=img, prompt="", url=f"http://127.0.0.1:{srv.server_port}")
+o = ff.probe(out)
+frames = sum(1 for _ in ff.read_frames(out, 64, 64))
+check("segmented run: 7s at 16fps = 112 frames in 2 segments", res["segments"] == 2 and frames == 112, (res, frames))
+check("segmented run: original sound added back", o["has_audio"] and abs(o["duration"] - 7) < 0.3, o)
+check("segmented run: size follows the video (16:9 -> 848x480)", (o["width"], o["height"]) == (848, 480), o)
+check("segmented run: one upload per segment + the photo", seen["uploads"] == 3 and seen["prompts"] == 2, seen)
+srv.shutdown()
+
+print("ALL PASS" if not fails else f"{len(fails)} FAILED: {fails}")
+sys.exit(1 if fails else 0)

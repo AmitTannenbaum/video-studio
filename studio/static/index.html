@@ -128,13 +128,20 @@ input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);bo
     <h3>איכות</h3>
     <label class="chk"><input type="checkbox" id="swap-enh"><span>חידוד הפנים (GFPGAN). מומלץ לצילומי תקריב; מאט את העיבוד פי 2 עד 3.</span></label>
     <label class="chk"><input type="checkbox" id="swap-occ" checked><span>לשמור ידיים, מיקרופון או שיער שמסתירים את הפנים</span></label>
-    <div class="grid"><div><label>רזולוציה מרבית</label>
+    <div class="grid"><div><label>רזולוציית הפנים</label>
+      <select id="swap-boost"><option value="0">אוטומטי לפי גודל הפנים</option><option value="1">רגילה (128), הכי מהיר</option><option value="2">גבוהה (256)</option><option value="4">מקסימלית (512), לתקריבים</option></select></div>
+      <div><label>רזולוציה מרבית</label>
       <select id="swap-side"><option value="1920">Full HD (1920)</option><option value="1280">HD (1280), מהיר יותר</option><option value="3840">4K (3840)</option></select></div></div>
   </div>
   <div id="wan-opts" class="hide">
+    <h3>איכות ואורך</h3>
+    <div class="grid">
+      <div><label>איכות</label><select id="wan-q"><option value="auto">אוטומטי לפי הכרטיס</option><option value="fast">מהיר (480p)</option><option value="high">גבוה (720p, דורש 16GB)</option></select></div>
+      <div><label>לעבד עד (שניות, ריק = הכול)</label><input type="number" id="wan-max" min="1" step="1" placeholder="למשל 5"></div>
+    </div>
     <h3>תיאור (לא חובה)</h3>
-    <textarea id="swap-prompt" dir="auto" placeholder="A woman walking on the beach, natural lighting"></textarea>
-    <div class="note">המודל רץ ב-ComfyUI במחשב הזה, לפי ה-workflow שטענתם בלשונית "מנוע והגדרות". אורך ורזולוציה נקבעים שם.</div>
+    <textarea id="swap-prompt" dir="auto" placeholder="a woman in a red dress, realistic"></textarea>
+    <div class="note">רץ ב-ComfyUI במחשב הזה, 16 פריימים לשנייה. סרטון ארוך מעובד בקטעים של 5 שניות ומחובר מחדש. כל 5 שניות לוקחות 5 עד 20 דקות, תלוי בכרטיס.</div>
   </div>
   <label class="chk" style="margin-top:16px"><input type="checkbox" id="swap-consent"><span>יש לי זכות להשתמש בסרטון ובדמות, והאנשים המופיעים הסכימו לשימוש.</span></label>
   <button class="go" id="go-swap">החלף דמות</button>
@@ -184,7 +191,11 @@ input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);bo
   <div id="edit-ai" class="hide">
     <h3>מה לשנות?</h3>
     <textarea id="e-prompt" dir="auto" placeholder="Change the background to a sunny beach, keep the person unchanged"></textarea>
-    <div style="margin-top:10px"><label>תמונת ייחוס (לא חובה)</label><div class="drop" id="d-edit-img" style="min-height:70px"></div></div>
+    <div class="grid" style="margin-top:10px">
+      <div><label>איכות</label><select id="eai-q"><option value="auto">אוטומטי לפי הכרטיס</option><option value="fast">מהיר (480p)</option><option value="high">גבוה (720p)</option></select></div>
+      <div><label>לעבד עד (שניות, ריק = הכול)</label><input type="number" id="eai-max" min="1" step="1"></div>
+    </div>
+    <div style="margin-top:10px"><label>תמונת ייחוס (לא חובה): איך התוצאה צריכה להיראות</label><div class="drop" id="d-edit-img" style="min-height:70px"></div></div>
     <div class="note" id="edit-ai-note"></div>
   </div>
   <button class="go" id="go-edit">צור סרטון ערוך</button>
@@ -213,8 +224,16 @@ input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);bo
     <div><label>חנות</label><select id="a-store"><option value="both">App Store + Google Play</option><option value="ios">App Store</option><option value="android">Google Play</option><option value="none">בלי</option></select></div>
     <div><label>צבע מותג</label><input type="color" id="a-accent" value="#7c5cff"></div>
   </div>
+  <h3>עיצוב</h3>
+  <div class="seg" id="a-style">
+    <label><input type="radio" name="astyle" value="bold" checked><span>נועז (כהה)</span></label>
+    <label><input type="radio" name="astyle" value="clean"><span>נקי (בהיר)</span></label>
+    <label><input type="radio" name="astyle" value="pop"><span>צבעוני (בצבע המותג)</span></label>
+  </div>
+  <label class="chk"><input type="checkbox" id="a-variants"><span>צור 3 גרסאות, אחת בכל עיצוב, לבדיקת A/B</span></label>
   <h3>פורמט</h3>
   <div class="grid">
+    <div><label>פלטפורמה</label><select id="a-preset"><option value="">בחירה ידנית</option><option value="9:16|15">טיקטוק / רילס / שורטס</option><option value="4:5|15">פיד פייסבוק / אינסטגרם</option><option value="1:1|10">ריבוע, 10 שניות</option><option value="16:9|20">יוטיוב, לרוחב</option><option value="9:16|30">סטורי ארוך, 30 שניות</option></select></div>
     <div><label>יחס תמונה</label><select id="a-aspect"><option value="9:16">9:16 (טיקטוק / רילס / שורטס)</option><option value="4:5">4:5 (פיד מטא)</option><option value="1:1">1:1 (ריבוע)</option><option value="16:9">16:9 (יוטיוב)</option></select></div>
     <div><label>אורך</label><select id="a-dur"><option value="10">10 שניות</option><option value="15" selected>15 שניות</option><option value="20">20 שניות</option><option value="30">30 שניות</option></select></div>
     <div><label>התחלה בסרטון (שניות)</label><input type="number" id="a-start" min="0" step="0.1" value="0"></div>
@@ -232,23 +251,25 @@ input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);bo
   <p class="sub">הכול רץ על המחשב הזה. שום סרטון או תמונה לא נשלחים לאינטרנט.</p>
   <h3>המחשב</h3>
   <div class="kv" id="hw"></div>
-  <h3>החלפת דמות מלאה ועריכה לפי תיאור (ComfyUI)</h3>
+  <h3>מנוע מלא: החלפת דמות מלאה ועריכה לפי תיאור</h3>
+  <div id="bundle"></div>
+  <h3>מתקדם: ComfyUI משלכם</h3>
   <div class="kv" id="comfy"></div>
   <div class="g2" style="margin-top:10px">
     <div><label>כתובת ComfyUI (ריק = זיהוי אוטומטי)</label><input type="text" id="comfy-url" dir="ltr" placeholder="http://127.0.0.1:8188"></div>
     <div style="align-self:end"><button class="btn" id="comfy-save">שמור ובדוק</button></div>
   </div>
   <div class="g2" style="margin-top:14px">
-    <div><label>Workflow להחלפת דמות (Wan 2.2 Animate)</label><div class="drop" id="d-wf-character" style="min-height:80px"></div></div>
-    <div><label>Workflow לעריכה לפי תיאור (למשל Wan VACE)</label><div class="drop" id="d-wf-edit" style="min-height:80px"></div></div>
+    <div><label>Workflow משלכם להחלפת דמות</label><div class="drop" id="d-wf-character" style="min-height:80px"></div></div>
+    <div><label>Workflow משלכם לעריכה לפי תיאור</label><div class="drop" id="d-wf-edit" style="min-height:80px"></div></div>
   </div>
   <div class="note">
-    <b>איך מפעילים החלפת דמות מלאה</b>
+    <b>רק אם אתם מעדיפים ComfyUI ו-workflow משלכם במקום ההתקנה האוטומטית</b>
     <ol>
       <li>מתקינים את <b>ComfyUI Desktop</b> (דורש כרטיס NVIDIA עם 8GB ומעלה) ופותחים אותו.</li>
       <li>ב-Templates בוחרים Video ואז <b>Wan2.2 Animate</b>. ComfyUI יציע להוריד את המודלים.</li>
       <li>מריצים פעם אחת עם סרטון ותמונה לדוגמה, במצב Replace, ומוודאים שיוצא סרטון.</li>
-      <li>בתפריט: <b>Workflow, Export (API)</b>, וגוררים את קובץ ה-JSON לכאן.</li>
+      <li>שומרים את ה-workflow (Save או Export) וגוררים את קובץ ה-JSON לכאן.</li>
     </ol>
     מעכשיו התוכנה מזינה לבד את הסרטון והתמונה ומחזירה את התוצאה. פירוט מלא בקובץ <code>docs/WAN-SETUP.md</code>.
   </div>
@@ -333,7 +354,7 @@ makeDrop('ad-shots', { kind: 'image', accept: IMG, multi: true, max: 5, tall: tr
 makeDrop('ad-music', { kind: 'audio', accept: AUD, title: 'העלו מוזיקה' });
 ['character', 'edit'].forEach(function (k) {
   S['wf-' + k] = null;
-  makeDrop('wf-' + k, { kind: 'file', accept: '.json,application/json', title: 'גררו לכאן קובץ workflow (API)', url: '/api/workflow/' + k, done: function () { loadStatus(); } });
+  makeDrop('wf-' + k, { kind: 'file', accept: '.json,application/json', title: 'גררו לכאן קובץ workflow', url: '/api/workflow/' + k, done: function () { loadStatus(); } });
 });
 
 /* ---------- tabs ---------- */
@@ -377,7 +398,7 @@ function submit(kind, body, btn) {
 $('go-swap').addEventListener('click', function () {
   submit('swap', { type: 'swap', video: S['swap-video'] && S['swap-video'].token, images: S['swap-img'].map(function (f) { return f.token; }),
     engine: engine(), target: target(), person: S.person, enhance: $('swap-enh').checked, occlusion: $('swap-occ').checked,
-    max_side: +$('swap-side').value, prompt: $('swap-prompt').value, consent: $('swap-consent').checked }, this);
+    max_side: +$('swap-side').value, boost: +$('swap-boost').value, prompt: $('swap-prompt').value, quality: $('wan-q').value, max_seconds: +$('wan-max').value || 0, consent: $('swap-consent').checked }, this);
 });
 
 /* ---------- edit ---------- */
@@ -391,7 +412,7 @@ document.querySelectorAll('input[name=emode]').forEach(function (i) { i.addEvent
 $('e-audio').addEventListener('change', syncEdit); $('a-audio').addEventListener('change', syncEdit);
 $('go-edit').addEventListener('click', function () {
   submit('edit', { type: 'edit', video: S['edit-video'] && S['edit-video'].token, engine: emode() === 'ai' ? 'ai' : 'classic',
-    prompt: $('e-prompt').value, image: S['edit-img'] && S['edit-img'].token,
+    prompt: $('e-prompt').value, image: S['edit-img'] && S['edit-img'].token, quality: $('eai-q').value, max_seconds: +$('eai-max').value || 0,
     start: +$('e-start').value || 0, end: +$('e-end').value || 0, speed: +$('e-speed').value, aspect: $('e-aspect').value, fit: $('e-fit').value,
     quality: +$('e-quality').value, look: $('e-look').value, mirror: $('e-mirror').checked, stabilize: $('e-stab').checked,
     caption: $('e-caption').value, caption_pos: $('e-cpos').value, audio: $('e-audio').value, volume: +$('e-vol').value,
@@ -399,12 +420,18 @@ $('go-edit').addEventListener('click', function () {
 });
 
 /* ---------- ad ---------- */
+$('a-preset').addEventListener('change', function () {
+  if (!this.value) return;
+  var p = this.value.split('|'); $('a-aspect').value = p[0]; $('a-dur').value = p[1];
+});
+['a-aspect', 'a-dur'].forEach(function (id) { $(id).addEventListener('change', function () { $('a-preset').value = ''; }); });
 $('go-ad').addEventListener('click', function () {
   submit('ad', { type: 'ad', video: S['ad-video'] && S['ad-video'].token, app_name: $('a-name').value, tagline: $('a-tag').value,
     hook: $('a-hook').value, benefits: $('a-ben').value.split('\n'), cta: $('a-cta').value, store: $('a-store').value,
     accent: $('a-accent').value, aspect: $('a-aspect').value, duration: +$('a-dur').value, start: +$('a-start').value || 0,
     fit: $('a-fit').value, audio: $('a-audio').value, icon: S['ad-icon'] && S['ad-icon'].token,
-    screenshots: S['ad-shots'].map(function (f) { return f.token; }), music: S['ad-music'] && S['ad-music'].token }, this);
+    screenshots: S['ad-shots'].map(function (f) { return f.token; }), music: S['ad-music'] && S['ad-music'].token,
+    style: document.querySelector('input[name=astyle]:checked').value, variants: $('a-variants').checked }, this);
 });
 
 /* ---------- results ---------- */
@@ -437,7 +464,14 @@ function renderJobs() {
     return h + '</div>';
   }).join('') : '<div class="empty">עוד אין תוצאות. העלו סרטון והתחילו.</div>';
 }
-function refreshJobs() { return api('GET', '/api/jobs').then(function (j) { JOBS = j.jobs; renderJobs(); }).catch(function () {}); }
+var setupSig = '';
+function refreshJobs() {
+  return api('GET', '/api/jobs').then(function (j) {
+    JOBS = j.jobs; renderJobs();
+    var sig = JOBS.filter(function (x) { return x.kind === 'setup'; }).map(function (x) { return x.id + x.status; }).join();
+    if (sig !== setupSig) { setupSig = sig; loadStatus(); }    // install started / finished: refresh the engine state
+  }).catch(function () {});
+}
 $('jobs').addEventListener('click', function (e) {
   var act = e.target.dataset.act; if (!act) return;
   var id = e.target.closest('.job').dataset.job, j = JOBS.filter(function (x) { return x.id === id; })[0];
@@ -463,18 +497,31 @@ function loadStatus() {
       + '<span>כרטיס NVIDIA</span><span>' + (g ? esc(g.name) + ' · ' + g.vram_gb + 'GB' : 'לא נמצא') + '</span>'
       + '<span>החלפת דמות מלאה</span><span>' + esc(s.hw.wan_note) + '</span>'
       + '<span>מודלי פנים</span><span class="' + (miss ? 'bad' : 'ok') + '">' + (miss ? 'חסרים: ' + esc(s.models_missing.join(', ')) : 'מותקנים') + (s.extras_missing.length ? ' <span class="warn">(לא הותקן: ' + esc(s.extras_missing.join(', ')) + ')</span>' : '') + '</span>';
-    var c = s.comfy, wc = s.workflows.character, we = s.workflows.edit;
+    var c = s.comfy, wc = s.workflows.character, we = s.workflows.edit, b = s.bundle;
+    var hasChar = b.installed.indexOf('character') >= 0, hasEdit = b.installed.indexOf('edit') >= 0;
+    var bh = '<div class="kv"><span>מצב</span><span class="' + (b.installed.length ? 'ok' : 'warn') + '">'
+      + (b.installing ? 'מתקין עכשיו (ההתקדמות בצד)' : b.installed.length ? 'מותקן' : 'לא מותקן') + '</span>'
+      + '<span>דיסק פנוי</span><span>' + b.free_gb + 'GB (נדרש כ-' + b.need_gb + 'GB)</span>'
+      + (b.ram_gb ? '<span>זיכרון</span><span>' + b.ram_gb + 'GB</span>' : '') + '</div>';
+    b.problems.forEach(function (p) { bh += '<div class="note w">' + esc(p) + '</div>'; });
+    b.warnings.forEach(function (p) { bh += '<div class="note w">' + esc(p) + '</div>'; });
+    if (!b.installed.length && !b.installing) bh += '<div class="note">לחיצה אחת מורידה ומתקינה כאן את ComfyUI, את Wan 2.2 Animate (החלפת דמות מלאה) ואת Wan VACE (עריכה לפי תיאור), יחד כ-40GB. זה לוקח שעה עד כמה שעות, לפי מהירות האינטרנט, ומתבצע פעם אחת בלבד.</div>'
+      + '<button class="go" id="btn-setup"' + (b.problems.length ? ' disabled' : '') + '>התקן מנוע מלא</button>';
+    $('bundle').innerHTML = bh;
+    if ($('btn-setup')) $('btn-setup').addEventListener('click', function () {
+      this.disabled = true;
+      api('POST', '/api/setup-comfy').then(function () { refreshJobs(); loadStatus(); }).catch(function (e) { alert(e.message); loadStatus(); });
+    });
     function wf(w) { return w.ready ? '<span class="ok">נטען</span>' : '<span class="' + (w.error ? 'bad' : 'warn') + '">' + esc(w.error || 'לא נטען') + '</span>'; }
     $('comfy').innerHTML = '<span>ComfyUI</span><span class="' + (c ? 'ok' : 'warn') + '">' + (c ? 'פועל ב-' + esc(c.url) + ' · ' + esc(c.device) + ' · ' + c.vram_gb + 'GB' : 'לא פועל כרגע') + '</span>'
       + '<span>Workflow החלפת דמות</span>' + wf(wc) + '<span>Workflow עריכה לפי תיאור</span>' + wf(we);
     $('comfy-url').value = s.comfy_url || '';
-    var wanOk = c && wc.ready, inp = document.querySelector('input[name=engine][value=wan]');
+    var wanOk = hasChar || wc.ready, inp = document.querySelector('input[name=engine][value=wan]');
     inp.disabled = !wanOk; $('eng-wan').classList.toggle('dis', !wanOk);
-    $('eng-wan-note').textContent = wanOk ? 'גוף, שיער ובגדים, דרך ComfyUI במחשב הזה (' + c.device + ').'
-      : !wc.ready ? 'גוף, שיער ובגדים. עוד לא הוגדר: ראו לשונית "מנוע והגדרות". ' + s.hw.wan_note + '.'
-      : 'ComfyUI לא פועל כרגע. הפעילו אותו ורעננו את הדף.';
+    $('eng-wan-note').textContent = wanOk ? 'גוף, שיער ובגדים מוחלפים; הרקע והתנועה נשארים. רץ במחשב הזה.'
+      : 'גוף, שיער ובגדים. דורש התקנה חד-פעמית בלשונית "מנוע והגדרות". ' + s.hw.wan_note + '.';
     if (!wanOk && engine() === 'wan') { document.querySelector('input[name=engine][value=face]').checked = true; syncSwap(); }
-    $('edit-ai-note').textContent = (c && we.ready) ? 'ירוץ ב-ComfyUI במחשב הזה לפי ה-workflow שטענתם.' : 'כדי להשתמש בזה צריך ComfyUI פועל ו-workflow לעריכה, בלשונית "מנוע והגדרות".';
+    $('edit-ai-note').textContent = (hasEdit || we.ready) ? 'הסרטון נשמר במבנה ובתנועה (קווי מתאר), והמראה נוצר מחדש לפי התיאור. 16 פריימים לשנייה. כתבו את התיאור באנגלית לתוצאה הטובה ביותר.' : 'דורש התקנה חד-פעמית של המנוע המלא בלשונית "מנוע והגדרות".';
     ['character', 'edit'].forEach(function (k) { S['wf-' + k] = s.workflows[k].ready ? { name: 'נטען. גררו קובץ חדש כדי להחליף' } : null; DROPS['wf-' + k](); });
   }).catch(function () { $('st-txt').textContent = 'אין חיבור לתוכנה'; $('st-dot').className = 'dot w'; });
 }

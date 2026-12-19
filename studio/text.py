@@ -31,7 +31,23 @@ def visual(s: str) -> str:
     return get_display(s, base_dir="R")
 
 
-def wrap(text: str, f: ImageFont.FreeTypeFont, max_w: float) -> list[str]:
+def wrap(text: str, f: ImageFont.FreeTypeFont, max_w: float, balance: bool = True) -> list[str]:
+    """Greedy wrap; with balance, narrow the width as long as the line count
+    stays the same, so the lines come out even (no lone last word)."""
+    lines = _greedy(text, f, max_w)
+    if balance and len(lines) > 1:
+        lo, hi = max_w * 0.4, max_w
+        for _ in range(12):
+            mid = (lo + hi) / 2
+            if len(_greedy(text, f, mid)) == len(lines):
+                hi = mid
+            else:
+                lo = mid
+        lines = _greedy(text, f, hi)
+    return lines
+
+
+def _greedy(text: str, f: ImageFont.FreeTypeFont, max_w: float) -> list[str]:
     lines = []
     for para in str(text or "").replace("\r", "").split("\n"):
         cur = ""

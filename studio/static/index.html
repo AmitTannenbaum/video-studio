@@ -143,7 +143,7 @@ input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);bo
     </div>
     <h3>תיאור (לא חובה)</h3>
     <textarea id="swap-prompt" dir="auto" placeholder="a woman in a red dress, realistic"></textarea>
-    <div class="note">רץ ב-ComfyUI במחשב הזה, 16 פריימים לשנייה. סרטון ארוך מעובד בקטעים של 5 שניות ומחובר מחדש. כל 5 שניות לוקחות 5 עד 20 דקות, תלוי בכרטיס.</div>
+    <div class="note" id="wan-note">רץ ב-ComfyUI במחשב הזה, 16 פריימים לשנייה. סרטון ארוך מעובד בקטעים של 5 שניות ומחובר מחדש. כל 5 שניות לוקחות 5 עד 20 דקות, תלוי בכרטיס.</div>
   </div>
   <label class="chk" style="margin-top:16px"><input type="checkbox" id="swap-consent"><span>יש לי זכות להשתמש בסרטון ובדמות, והאנשים המופיעים הסכימו לשימוש.</span></label>
   <button class="go" id="go-swap">החלף דמות</button>
@@ -522,6 +522,7 @@ function loadStatus() {
       + '<span>מודלי פנים</span><span class="' + (miss ? 'bad' : 'ok') + '">' + (miss ? 'חסרים: ' + esc(s.models_missing.join(', ')) : 'מותקנים') + (s.extras_missing.length ? ' <span class="warn">(לא הותקן: ' + esc(s.extras_missing.join(', ')) + ')</span>' : '') + '</span>';
     var c = s.comfy, wc = s.workflows.character, we = s.workflows.edit, b = s.bundle;
     var hasChar = b.installed.indexOf('character') >= 0, hasEdit = b.installed.indexOf('edit') >= 0;
+    if (g && g.vram_gb < 7.5) $('wan-note').textContent = 'מצב חסכוני (ניסיוני) לכרטיס עם ' + g.vram_gb + 'GB: רץ ב-ComfyUI במחשב הזה ברזולוציה נמוכה (כ-360p). כל 5 שניות וידאו לוקחות בערך 20 עד 60 דקות. מומלץ להתחיל מ"לעבד עד" 3 שניות כדי לראות שזה עובד.';
     var bh = '<div class="kv"><span>מצב</span><span class="' + (b.installed.length ? 'ok' : 'warn') + '">'
       + (b.installing ? 'מתקין עכשיו (ההתקדמות בצד)' : b.installed.length ? 'מותקן' : 'לא מותקן') + '</span>'
       + '<span>דיסק פנוי</span><span>' + b.free_gb + 'GB (נדרש כ-' + b.need_gb + 'GB)</span>'

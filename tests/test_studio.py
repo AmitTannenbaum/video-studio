@@ -283,6 +283,23 @@ st = c.get("/api/status").get_json()
 check("status reports the full-engine install state", "bundle" in st and st["bundle"]["installed"] == []
       and any("NVIDIA" in p for p in st["bundle"]["problems"]), st.get("bundle"))
 check("install refuses without an NVIDIA card", c.post("/api/setup-comfy").status_code == 400)
+from studio import setup_comfy as _sc  # noqa: E402
+_real = (_sc.hw.nvidia, _sc.ram_gb)
+try:
+    _sc.ram_gb = lambda: 31.7
+    _sc.hw.nvidia = lambda: {"name": "RTX 3050 Ti Laptop", "vram_gb": 4.0}
+    st4 = _sc.check(["character", "edit"])
+    _sc.hw.nvidia = lambda: {"name": "GT 1030", "vram_gb": 2.0}
+    st2 = _sc.check(["character", "edit"])
+    _sc.hw.nvidia = lambda: {"name": "RTX 3050 Ti Laptop", "vram_gb": 4.0}
+    _sc.ram_gb = lambda: 16.0
+    st16 = _sc.check(["character", "edit"])
+finally:
+    _sc.hw.nvidia, _sc.ram_gb = _real
+check("4GB card + 32GB RAM: install allowed, low-memory warning",
+      not [p for p in st4["problems"] if "כרטיס" in p or "זיכרון" in p] and any("חסכוני" in w for w in st4["warnings"]), st4)
+check("2GB card or 16GB RAM: refused", any("כרטיס" in p for p in st2["problems"]) and any("24GB" in p for p in st16["problems"]),
+      (st2["problems"], st16["problems"]))
 check("refuses foreign Host", c.get("/", headers={"Host": "evil.example"}).status_code == 403)
 check("refuses foreign Origin", c.post("/api/jobs", json={}, headers={"Origin": "http://evil.example"}).status_code == 403)
 with open(VID, "rb") as f:

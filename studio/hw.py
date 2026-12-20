@@ -45,9 +45,11 @@ def summary() -> dict:
         wan = "מתאים למודל המלא (Wan 2.2 Animate) באיכות גבוהה"
     elif gpu and gpu["vram_gb"] >= 7.5:
         wan = "מתאים ל-Wan 2.2 Animate בגרסה דחוסה (GGUF), 480p, לאט"
+    elif gpu and gpu["vram_gb"] >= 3.5:
+        wan = "מצב חסכוני ניסיוני: רזולוציה נמוכה ואיטי מאוד"
     elif gpu:
         wan = "זיכרון המסך קטן מדי להחלפת דמות מלאה; החלפת פנים עובדת"
     else:
         wan = "לא נמצא כרטיס NVIDIA: החלפת דמות מלאה לא אפשרית במחשב הזה; החלפת פנים עובדת"
     return {"os": platform.system() + " " + platform.release(), "providers": prov, "accel": accel,
-            "gpu": gpu, "wan_note": wan, "wan_capable": bool(gpu and gpu["vram_gb"] >= 7.5)}
+            "gpu": gpu, "wan_note": wan, "wan_capable": bool(gpu and gpu["vram_gb"] >= 3.5)}

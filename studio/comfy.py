@@ -353,7 +353,7 @@ def run_recipe(kind: str, out: str, *, video: str, image: str = "", prompt: str 
                     "-c:v", "libx264", "-crf", "14", "-pix_fmt", "yuv420p", seg])
             try:
                 api = recipes.build(kind, oi, video=_upload(base, seg), image=img_name, prompt=prompt,
-                                    width=w, height=h, frames=n)
+                                    width=w, height=h, frames=n, low_memory=recipes.low_vram(srv["vram_gb"]))
             except wfconvert.ConvertError as e:
                 raise ComfyError(str(e))
             _reseed(api)

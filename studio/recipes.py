@@ -45,9 +45,25 @@ def _ui(kind: str) -> dict:
     return ui
 
 
+LOW_VRAM = 7.5               # below this (GB): low-memory mode, see low_vram()
+
+
+def low_vram(vram_gb: float) -> bool:
+    """A 4-6GB card: ComfyUI streams the model in from RAM (dynamic VRAM), so
+    what has to fit is the work itself: smaller frames, the VAE in tiles and
+    the pose detector on the CPU."""
+    return 0 < vram_gb < LOW_VRAM
+
+
 def size_for(src_w: int, src_h: int, vram_gb: float, quality: str = "auto") -> tuple[int, int]:
-    """Output size with the source's shape: ~480p on 8-12GB, ~720p from 16GB."""
-    area = 1280 * 720 if (quality == "high" or (quality == "auto" and vram_gb >= 15.5)) else 832 * 480
+    """Output size with the source's shape: ~360p on 4-6GB, ~480p on 8-12GB,
+    ~720p from 16GB."""
+    if quality == "high" or (quality == "auto" and vram_gb >= 15.5):
+        area = 1280 * 720
+    elif quality == "auto" and low_vram(vram_gb):
+        area = 640 * 368
+    else:
+        area = 832 * 480
     r = (src_w / src_h) if src_h else 16 / 9
     h = (area / r) ** 0.5
     w = h * r
@@ -96,10 +112,16 @@ def _prune(api: dict, keep_outputs: list[str]) -> dict:
 
 
 def build(kind: str, object_info: dict, *, video: str, image: str = "", prompt: str = "",
-          width: int = 832, height: int = 480, frames: int = SEG) -> dict:
+          width: int = 832, height: int = 480, frames: int = SEG, low_memory: bool = False) -> dict:
     """API prompt for one segment. `video`/`image` are names already uploaded
-    to ComfyUI's input folder."""
+    to ComfyUI's input folder. low_memory: see low_vram()."""
     api = wfconvert.convert(_ui(kind), object_info)
+    if low_memory:
+        for k in _find(api, "VAEDecode"):           # decode a few frames and a patch at a time
+            api[k]["class_type"] = "VAEDecodeTiled"
+            api[k]["inputs"].update(tile_size=256, overlap=32, temporal_size=32, temporal_overlap=4)
+        for k in _find(api, "OnnxDetectionModelLoader"):
+            api[k]["inputs"]["onnx_device"] = "CPUExecutionProvider"
     if kind == "character":
         main = [k for k in _find(api, "SaveVideo") if ":" not in k]
         if not main:

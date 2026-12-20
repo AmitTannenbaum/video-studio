@@ -99,7 +99,8 @@ def fake_info(ui: dict) -> dict:
     subs = {s["id"] for s in (ui.get("definitions") or {}).get("subgraphs", [])}
     nodes = ui["nodes"] + [n for s in (ui.get("definitions") or {}).get("subgraphs", []) for n in s["nodes"]]
     real = {"PrimitiveInt": ["value"], "LoadImage": ["image"], "LoadVideo": ["file"], "CLIPTextEncode": ["text"],
-            "CreateVideo": ["fps"], "WanVaceToVideo": ["width", "height", "length", "batch_size", "strength"]}
+            "CreateVideo": ["fps"], "WanVaceToVideo": ["width", "height", "length", "batch_size", "strength"],
+            "OnnxDetectionModelLoader": ["vitpose_model", "yolo_model", "onnx_device"]}
     oi = {}
     for n in nodes:
         t = n["type"]
@@ -148,6 +149,27 @@ for kind in ("character", "edit"):
         vace = [x for x in api.values() if x["class_type"] == "WanVaceToVideo"][0]["inputs"]
         check("edit: size + length set", (vace["width"], vace["height"], vace["length"]) == (480, 848, 81), vace)
 
+# ---- low-memory mode (4-6GB cards) ----------------------------------------
+check("size: 4GB card -> ~360p, keeps the shape", (recipes.size_for(1920, 1080, 4.0), recipes.size_for(1080, 1920, 4.0))
+      == ((640, 368), (368, 640)), (recipes.size_for(1920, 1080, 4.0), recipes.size_for(1080, 1920, 4.0)))
+check("size: 8GB card unchanged, 'fast' still 480p on 4GB",
+      recipes.size_for(1920, 1080, 8.0) == (848, 480) == recipes.size_for(1920, 1080, 4.0, "fast"))
+check("low_vram only for 4-7.5GB", [recipes.low_vram(v) for v in (0, 4.0, 6.0, 8.0, 24.0)] == [False, True, True, False, False])
+for kind in ("character", "edit"):
+    oi = fake_info(recipes._ui(kind))
+    normal = recipes.build(kind, oi, video="s.mp4", image="r.png" if kind == "character" else "", prompt="x")
+    low = recipes.build(kind, oi, video="s.mp4", image="r.png" if kind == "character" else "", prompt="x", low_memory=True)
+    ct = lambda a: sorted(v["class_type"] for v in a.values())
+    tiled = [v["inputs"] for v in low.values() if v["class_type"] == "VAEDecodeTiled"]
+    check(f"{kind} low memory: VAE decodes in tiles, wired like before",
+          "VAEDecode" in ct(normal) and "VAEDecode" not in ct(low) and len(tiled) == 1
+          and {"samples", "vae", "tile_size", "overlap", "temporal_size", "temporal_overlap"} <= set(tiled[0])
+          and [c if c != "VAEDecodeTiled" else "VAEDecode" for c in ct(low)] == ct(normal), tiled)
+    if kind == "character":
+        dev = lambda a: [v["inputs"]["onnx_device"] for v in a.values() if v["class_type"] == "OnnxDetectionModelLoader"]
+        check("character low memory: pose detector on the CPU",
+              dev(normal) == ["CUDAExecutionProvider"] and dev(low) == ["CPUExecutionProvider"], (dev(normal), dev(low)))
+
 # ---- segmented run against a fake ComfyUI --------------------------------
 TMP = tempfile.mkdtemp(prefix="studio-conv-")
 SRC = os.path.join(TMP, "src.mp4")
@@ -160,7 +182,7 @@ subprocess.run([ff.exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "test
 OI_CHAR = fake_info(recipes._ui("character"))
 for c in ("WanAnimateToVideo", "VHS_LoadVideo", "PoseAndFaceDetection", "Sam2Segmentation"):
     OI_CHAR.setdefault(c, {"input": {"required": {}}})
-seen = {"prompts": 0, "uploads": 0}
+seen = {"prompts": 0, "uploads": 0, "vram": 8}
 
 
 class Fake(BaseHTTPRequestHandler):
@@ -175,7 +197,7 @@ class Fake(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/system_stats":
-            self._send(json.dumps({"devices": [{"name": "cuda:0 Fake", "vram_total": 8 * 2 ** 30}]}).encode())
+            self._send(json.dumps({"devices": [{"name": "cuda:0 Fake", "vram_total": seen["vram"] * 2 ** 30}]}).encode())
         elif self.path == "/object_info":
             self._send(json.dumps(OI_CHAR).encode())
         elif self.path.startswith("/history/"):
@@ -209,6 +231,14 @@ check("segmented run: 7s at 16fps = 112 frames in 2 segments", res["segments"] =
 check("segmented run: original sound added back", o["has_audio"] and abs(o["duration"] - 7) < 0.3, o)
 check("segmented run: size follows the video (16:9 -> 848x480)", (o["width"], o["height"]) == (848, 480), o)
 check("segmented run: one upload per segment + the photo", seen["uploads"] == 3 and seen["prompts"] == 2, seen)
+check("segmented run on 8GB: full VAE decode", "VAEDecode" in {v["class_type"] for v in seen["last"].values()})
+seen["vram"] = 4
+comfy.run_recipe("character", out, video=SRC, image=img, prompt="", url=f"http://127.0.0.1:{srv.server_port}",
+                 max_seconds=2)
+o = ff.probe(out)
+types = {v["class_type"] for v in seen["last"].values()}
+check("segmented run on a 4GB card: low-memory prompt, 640x368",
+      "VAEDecodeTiled" in types and "VAEDecode" not in types and (o["width"], o["height"]) == (640, 368), (types, o))
 srv.shutdown()
 
 print("ALL PASS" if not fails else f"{len(fails)} FAILED: {fails}")

@@ -68,9 +68,16 @@ def check(kinds: list[str]) -> dict:
     need = 8 + (30 if "character" in kinds else 0) + (6 if "edit" in kinds else 0)
     problems, warnings = [], []
     if not gpu:
-        problems.append("לא נמצא כרטיס NVIDIA. החלפת דמות מלאה דורשת כרטיס NVIDIA עם 8GB ומעלה.")
+        problems.append("לא נמצא כרטיס NVIDIA. החלפת דמות מלאה דורשת כרטיס NVIDIA.")
+    elif gpu["vram_gb"] < 3.5:
+        problems.append(f"לכרטיס {gpu['name']} יש {gpu['vram_gb']}GB. צריך לפחות 4GB (ועדיף 8GB ומעלה).")
     elif gpu["vram_gb"] < 7.5:
-        problems.append(f"לכרטיס {gpu['name']} יש {gpu['vram_gb']}GB. צריך לפחות 8GB.")
+        if ram_gb() and ram_gb() < 23:
+            problems.append(f"עם {gpu['vram_gb']}GB בכרטיס המסך צריך לפחות 24GB זיכרון במחשב, ויש {ram_gb()}GB.")
+        else:
+            warnings.append(f"מצב חסכוני (ניסיוני): לכרטיס יש {gpu['vram_gb']}GB, אז המודל יוזרם אליו בחלקים מהזיכרון. "
+                            "העבודה תהיה ברזולוציה נמוכה (כ-360p) ואיטית מאוד: בערך 20 עד 60 דקות לכל 5 שניות וידאו. "
+                            "ייתכן שזה לא יעבוד בכלל. התחילו מקטע קצר (הגדרה 'לעבד עד' 3 שניות).")
     elif gpu["vram_gb"] < 11.5:
         warnings.append("עם 8GB בכרטיס זה יעבוד ב-480p ולאט (בערך 10-20 דקות לכל 5 שניות וידאו).")
     if free < need:

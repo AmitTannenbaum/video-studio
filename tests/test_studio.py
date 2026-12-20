@@ -331,6 +331,7 @@ if faceswap.missing_models(os.environ["STUDIO_MODELS"], False):
 else:
     check("models button refuses when all models are here", r.status_code == 400, r.get_json())
 webapp.setup_models.download = real_dl
+check("status reports the running version", st.get("version") == __import__("studio").__version__, st.get("version"))
 check("status reports the captions model", set(st.get("captions", {})) == {"installed", "ready"}, st.get("captions"))
 
 # ---- face tracking with several faces (detector faked, no models needed) ----

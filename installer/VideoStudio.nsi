@@ -58,7 +58,9 @@ Var SetupFailed
 
 ; Stop studio / ComfyUI processes started from this folder, so files are not locked.
 !macro StopRunning
-  nsExec::Exec `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-Process | Where-Object { $$_.Path -like '$INSTDIR\*' } | Stop-Process -Force -ErrorAction SilentlyContinue"`
+  ; uv's .venv\Scripts\python.exe is a launcher: the real python runs from uv's own folder, so
+  ; match the command line too (the studio, and the ComfyUI it starts), not only the path.
+  nsExec::Exec `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | Where-Object { $$_.ExecutablePath -like '$INSTDIR\*' -or $$_.CommandLine -like '*$INSTDIR*' -or $$_.CommandLine -like '*-m studio*' -or $$_.CommandLine -like '*main.py*--disable-auto-launch*--preview-method none*' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
   Pop $0
 !macroend
 

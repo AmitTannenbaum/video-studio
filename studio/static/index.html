@@ -516,7 +516,7 @@ function loadStatus() {
       : 'מודלי הפנים עוד לא הורדו, ובלעדיהם אי אפשר להחליף פנים. ההורדה היא כ-1.1GB, פעם אחת, וממשיכה מאותה נקודה אם נקטעה.';
     $('btn-models').disabled = dl;
     var g = s.hw.gpu;
-    $('hw').innerHTML = '<span>מערכת</span><span>' + esc(s.hw.os) + '</span><span>האצה להחלפת פנים</span><span>' + esc(s.hw.accel) + '</span>'
+    $('hw').innerHTML = '<span>גרסה</span><span>' + esc(s.version || '') + '</span><span>מערכת</span><span>' + esc(s.hw.os) + '</span><span>האצה להחלפת פנים</span><span>' + esc(s.hw.accel) + '</span>'
       + '<span>כרטיס NVIDIA</span><span>' + (g ? esc(g.name) + ' · ' + g.vram_gb + 'GB' : 'לא נמצא') + '</span>'
       + '<span>החלפת דמות מלאה</span><span>' + esc(s.hw.wan_note) + '</span>'
       + '<span>מודלי פנים</span><span class="' + (miss ? 'bad' : 'ok') + '">' + (miss ? 'חסרים: ' + esc(s.models_missing.join(', ')) : 'מותקנים') + (s.extras_missing.length ? ' <span class="warn">(לא הותקן: ' + esc(s.extras_missing.join(', ')) + ')</span>' : '') + '</span>';

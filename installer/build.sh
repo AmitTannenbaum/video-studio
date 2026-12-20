@@ -6,7 +6,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="$(dirname "$HERE")"
-VERSION="${1:-1.0.0}"
+VERSION="${1:-$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$APP/studio/__init__.py")}"
 OUTDIR="${OUTDIR:-$(dirname "$APP")/dist}"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT

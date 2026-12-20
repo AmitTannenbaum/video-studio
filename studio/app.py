@@ -2,8 +2,12 @@
 import json
 import os
 import re
+import socket
+import subprocess
+import sys
 import threading
 import time
+import urllib.request
 import uuid
 import webbrowser
 
@@ -11,7 +15,7 @@ from flask import Flask, abort, jsonify, request, send_from_directory
 
 import atexit
 
-from . import ad, captions, comfy, edit, faceswap, ff, hw, setup_comfy, setup_models
+from . import __version__, ad, captions, comfy, edit, faceswap, ff, hw, setup_comfy, setup_models
 from .jobs import Jobs
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -115,7 +119,8 @@ def status():
                    extras_missing=[m for m in faceswap.missing_models(MODELS, False)
                                    if m not in faceswap.missing_models(MODELS)],
                    workflows={k: _flow_state(k) for k in FLOW_KINDS},
-                   captions={"installed": captions.installed(), "ready": captions.ready()})
+                   captions={"installed": captions.installed(), "ready": captions.ready()},
+                   version=__version__)
 
 
 @app.post("/api/settings")
@@ -400,10 +405,86 @@ def job_delete(jid: str):
     return jsonify(ok=True)
 
 
+@app.post("/api/quit")
+def quit_app():
+    """Lets a newer copy that is starting take over the port."""
+    comfy.stop_bundled()
+    threading.Timer(0.3, os._exit, (0,)).start()
+    return jsonify(ok=True)
+
+
+def _port_free(port: int) -> bool:
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def _kill_port_owner(port: int) -> None:
+    """Windows: end a leftover studio (a python process) still holding the
+    port, e.g. an older version that kept running after an update."""
+    if os.name != "nt":
+        return
+    nowin = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        out = subprocess.run(["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True,
+                             creationflags=nowin).stdout
+        for line in out.splitlines():
+            f = line.split()
+            # listening = no remote end; the state word itself is translated on non-English Windows
+            if len(f) >= 5 and f[1].endswith(f":{port}") and f[2] in ("0.0.0.0:0", "[::]:0"):
+                pid = f[4]
+                name = subprocess.run(["tasklist", "/fi", f"PID eq {pid}", "/fo", "csv", "/nh"], capture_output=True,
+                                      text=True, creationflags=nowin).stdout.lower()
+                if "python" in name:
+                    subprocess.run(["taskkill", "/PID", pid, "/T", "/F"], capture_output=True, creationflags=nowin)
+    except Exception:
+        pass
+
+
+def _take_port(port: int) -> str:
+    """'free' when we can start; 'same' when this version already runs there."""
+    if _port_free(port):
+        return "free"
+    base = f"http://127.0.0.1:{port}"
+    try:
+        with urllib.request.urlopen(base + "/api/status", timeout=20) as r:
+            if json.load(r).get("version") == __version__:
+                return "same"
+    except Exception:
+        pass
+    print(f"  Port {port} is in use (probably an older Video Studio) - freeing it...", flush=True)
+    try:
+        urllib.request.urlopen(urllib.request.Request(base + "/api/quit", data=b"", method="POST"), timeout=5).close()
+    except Exception:
+        pass
+    for attempt in range(20):
+        if _port_free(port):
+            return "free"
+        if attempt == 6:
+            _kill_port_owner(port)
+        time.sleep(0.5)
+    return "busy"
+
+
 def main():
     port = int(os.environ.get("STUDIO_PORT") or 7860)
     url = f"http://127.0.0.1:{port}"
-    print(f"\n  Video Studio is running:  {url}\n  (close this window to stop)\n")
+    state = _take_port(port)
+    if state == "same":
+        print(f"\n  Video Studio is already running: {url}\n")
+        if not os.environ.get("STUDIO_NO_BROWSER"):
+            webbrowser.open(url)
+        return
+    if state == "busy":
+        print(f"\n  Port {port} is taken by another program, and it would not close.\n"
+              "  Restart the computer and open Video Studio again.\n")
+        sys.exit(1)
+    print(f"\n  Video Studio {__version__} is running:  {url}\n  (close this window to stop)\n")
     if not os.environ.get("STUDIO_NO_BROWSER"):
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     atexit.register(comfy.stop_bundled)

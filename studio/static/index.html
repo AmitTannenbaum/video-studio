@@ -150,6 +150,7 @@ input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);bo
       <div><label>איכות</label><select id="wan-q"><option value="auto">אוטומטי לפי הכרטיס</option><option value="360">360p, המהיר ביותר</option><option value="480">480p, ידיים ופרטים חדים יותר</option><option value="720">720p (דורש 16GB)</option></select></div>
       <div><label>לעבד עד (שניות, ריק = הכול)</label><input type="number" id="wan-max" min="1" step="1" placeholder="למשל 5"></div>
     </div>
+    <label class="chk" style="margin-top:10px"><input type="checkbox" id="wan-draft"><span><b>טיוטה מהירה</b>: 360p ו-4 צעדי חישוב במקום 6. מתאים לבדיקה מהירה של הדמות והתנועה לפני הרצה מלאה. הפרטים פחות מדויקים.</span></label>
     <h3>תיאור (לא חובה)</h3>
     <textarea id="swap-prompt" dir="auto" placeholder="a woman in a red dress, realistic"></textarea>
     <div class="note hide" id="wan-q-note">בכרטיס של 4 עד 6GB, 480p מעובד בקטעים קצרים יותר (כ-3 שניות) כדי להיכנס לזיכרון, ולוקח בערך פי 1.5 עד 2 זמן. ידיים קטנות במסך יוצאות חדות יותר. אם מופיעה שגיאת זיכרון, חזרו ל-360p.</div>
@@ -515,6 +516,10 @@ function resetPeople() {
   });
 }
 document.querySelectorAll('input[name=engine]').forEach(function (i) { i.addEventListener('change', syncSwap); });
+$('wan-draft').addEventListener('change', function () {
+  $('wan-q').disabled = this.checked;
+  $('wan-q-note').classList.toggle('hide', this.checked || $('wan-q').value !== '480');
+});
 $('wan-q').addEventListener('change', function () {
   var g = S.status && S.status.hw && S.status.hw.gpu;
   $('wan-q-note').classList.toggle('hide', !(this.value === '480' && g && g.vram_gb > 0 && g.vram_gb < 7.5));
@@ -531,7 +536,7 @@ function submit(kind, body, btn) {
 $('go-swap').addEventListener('click', function () {
   submit('swap', { type: 'swap', video: S['swap-video'] && S['swap-video'].token, images: S['swap-img'].map(function (f) { return f.token; }),
     engine: engine(), target: target(), person: S.person, enhance: $('swap-enh').checked, occlusion: $('swap-occ').checked,
-    max_side: +$('swap-side').value, boost: +$('swap-boost').value, prompt: $('swap-prompt').value, quality: $('wan-q').value, max_seconds: +$('wan-max').value || 0, consent: $('swap-consent').checked }, this);
+    max_side: +$('swap-side').value, boost: +$('swap-boost').value, prompt: $('swap-prompt').value, quality: $('wan-q').value, draft: $('wan-draft').checked, max_seconds: +$('wan-max').value || 0, consent: $('swap-consent').checked }, this);
 });
 
 /* ---------- edit ---------- */
@@ -593,6 +598,7 @@ function renderJobs() {
       var r = j.result || {};
       h += '<video src="' + esc(j.url) + '" poster="' + esc(j.thumb) + '" controls playsinline preload="none"></video>'
         + '<div class="s">' + (r.width ? r.width + 'x' + r.height + ' · ' + (r.duration || 0).toFixed(1) + ' שנ\' · ' : '') + 'עובד ב-' + fmtTime(j.seconds) + (r.faces_swapped != null ? ' · ' + r.faces_swapped + ' החלפות פנים' : '') + (r.captions != null ? ' · ' + r.captions + ' כתוביות' : '') + '</div>'
+        + (r.draft ? '<div class="s mut">טיוטה מהירה (360p). אם התוצאה טובה, הריצו שוב בלי "טיוטה מהירה" לאיכות מלאה.</div>' : '')
         + (r.note ? '<div class="s warn">' + esc(r.note) + '</div>' : '')
         + '<div class="acts" style="margin-top:8px"><a class="btn" href="' + esc(j.url) + '?dl=1">הורדה</a>'
         + (r.srt ? '<a class="btn" href="/media/o/' + encodeURIComponent(r.srt) + '?dl=1">קובץ כתוביות</a>' : '')

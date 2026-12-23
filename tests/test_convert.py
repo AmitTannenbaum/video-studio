@@ -328,6 +328,15 @@ res = comfy.run_recipe("character", out, video=BIG, image=img, prompt="", url=f"
 o = ff.probe(out)
 check("480p on a 4GB card: rendered 848x480, delivered at the source size (1272x720)",
       res["render"] == "848x480" and (o["width"], o["height"]) == (1272, 720), (res, o))
+seen["vram"] = 4
+res = comfy.run_recipe("character", out, video=BIG, image=img, prompt="", url=f"http://127.0.0.1:{srv.server_port}",
+                       quality="480", draft=True)
+ks = [v["inputs"]["steps"] for v in seen["last"].values() if v["class_type"] == "KSampler"]
+check("quick draft: 360p whatever the quality, 4 steps, marked as a draft",
+      res["render"] == "640x368" and ks == [recipes.DRAFT_STEPS] and res.get("draft"), (res, ks))
+ks = [v["inputs"]["steps"] for v in recipes.build("character", OI_CHAR, video="s.mp4", image="r.png").values()
+      if v["class_type"] == "KSampler"]
+check("full quality keeps the template's 6 steps", ks == [6], ks)
 srv.shutdown()
 
 print("ALL PASS" if not fails else f"{len(fails)} FAILED: {fails}")

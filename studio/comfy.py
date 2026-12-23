@@ -368,7 +368,7 @@ def out_size(src_w: int, src_h: int, w: int, h: int, max_side: int = 1920) -> tu
 
 def run_recipe(kind: str, out: str, *, video: str, image: str = "", prompt: str = "", url: str = "",
                quality: str = "auto", max_seconds: float = 0, target_embedding=None, models_dir: str = "",
-               progress=None, cancel=None) -> dict:
+               draft: bool = False, progress=None, cancel=None) -> dict:
     """target_embedding (character only): the face identity of the person to
     replace, from the studio's people scan; without it, the largest person."""
     srv = ensure_running(url, progress, cancel)
@@ -378,7 +378,7 @@ def run_recipe(kind: str, out: str, *, video: str, image: str = "", prompt: str 
         raise ComfyError("הקובץ שהועלה אינו סרטון קריא")
     dur = info["duration"] if not max_seconds else min(info["duration"], max_seconds)
     total = max(1, int(round(dur * recipes.FPS)))
-    w, h = recipes.size_for(info["width"], info["height"], srv["vram_gb"], quality)
+    w, h = recipes.size_for(info["width"], info["height"], srv["vram_gb"], "360" if draft else quality)
     W, H = out_size(info["width"], info["height"], w, h)
 
     def object_info():
@@ -441,7 +441,7 @@ def run_recipe(kind: str, out: str, *, video: str, image: str = "", prompt: str 
             try:
                 api = recipes.build(kind, oi, video=_upload(base, seg), image=img_name, prompt=prompt,
                                     width=w, height=h, frames=n, low_memory=recipes.low_vram(srv["vram_gb"]),
-                                    target=target, motion=motion)
+                                    target=target, motion=motion, draft=draft)
             except wfconvert.ConvertError as e:
                 raise ComfyError(str(e))
             _reseed(api, seed)
@@ -477,6 +477,8 @@ def run_recipe(kind: str, out: str, *, video: str, image: str = "", prompt: str 
     ff.mux_audio(tmp_video, video, out)
     res = {"engine": recipes.RECIPES[kind]["title"], "device": srv["device"], "segments": len(segs),
            "seconds": int(time.time() - t0), "fps": recipes.FPS, "render": f"{w}x{h}"}
+    if draft:
+        res["draft"] = True
     if notes:
         res["note"] = "; ".join(notes)
     return res

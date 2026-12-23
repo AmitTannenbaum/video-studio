@@ -522,6 +522,9 @@ def job_create():
             flow = os.path.join(FLOWS, FLOW_KINDS["character"])
             prompt, url = (o.get("prompt") or "").strip(), _settings().get("comfy_url", "")
             quality, max_s = o.get("quality") or "auto", float(o.get("max_seconds") or 0)
+            draft = bool(o.get("draft"))
+            if draft:                           # quick draft: smallest picture, fewer steps
+                quality = "360"
             if os.path.exists(flow):            # the user's own workflow wins
 
                 def fn(progress, cancel):
@@ -533,10 +536,10 @@ def job_create():
                     return _finish(out, comfy.run_recipe("character", out, video=video, image=refs[0], prompt=prompt,
                                                          url=url, quality=quality, max_seconds=max_s,
                                                          target_embedding=temb, models_dir=MODELS,
-                                                         progress=progress, cancel=cancel))
+                                                         draft=draft, progress=progress, cancel=cancel))
             else:
                 return _err("המנוע המלא עוד לא הותקן. בלשונית 'מנוע והגדרות' לחצו 'התקן מנוע מלא'.")
-            title = "החלפת דמות מלאה (Wan)"
+            title = "החלפת דמות מלאה (Wan)" + (" · טיוטה" if draft else "")
         else:
             if faceswap.missing_models(MODELS):
                 return _err("מודלי הפנים עוד לא הותקנו. לחצו 'הורד את מודלי הפנים' בראש הלשונית")

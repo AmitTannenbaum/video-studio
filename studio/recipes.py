@@ -111,6 +111,7 @@ def segments(total: int, seg: int = SEG) -> list[tuple[int, int, int]]:
     return res
 
 
+DRAFT_STEPS = 4   # "quick draft": the distilled LoRA in the template was made for 4 steps; the template uses 6
 CARRY = 5    # frames of the previous segment's result handed to the next one (continue_motion)
 
 
@@ -153,7 +154,7 @@ def _prune(api: dict, keep_outputs: list[str]) -> dict:
 
 def build(kind: str, object_info: dict, *, video: str, image: str = "", prompt: str = "",
           width: int = 832, height: int = 480, frames: int = SEG, low_memory: bool = False,
-          target: str = "", motion: str = "") -> dict:
+          target: str = "", motion: str = "", draft: bool = False) -> dict:
     """API prompt for one segment. `video`/`image` are names already uploaded
     to ComfyUI's input folder. low_memory: see low_vram(). target: the
     chosen person's face per frame, JSON for StudioPoseAndFaceDetection
@@ -181,6 +182,11 @@ def build(kind: str, object_info: dict, *, video: str, image: str = "", prompt: 
                 api[kk]["inputs"]["value"] = val
         for k in _find(api, "CLIPTextEncode", "positive"):
             api[k]["inputs"]["text"] = (prompt or "a person, natural movement, realistic, high quality") + HANDS
+        if draft:
+            for k in _find(api, "KSampler"):
+                st = api[k]["inputs"].get("steps")
+                if isinstance(st, int) and st > DRAFT_STEPS:
+                    api[k]["inputs"]["steps"] = DRAFT_STEPS
         if motion:      # carry on from the previous segment's last frames
             src = _find(api, "VHS_LoadVideo")
             if src:

@@ -7,7 +7,9 @@ edit      - Wan 2.1 VACE 1.3B: the video's outlines (Canny) + a description
             (+ optional reference picture) -> a re-imagined video.
 
 Both models make 16 fps clips of a few seconds, so a longer video is cut
-into overlapping segments of 81 frames, each one rendered, and joined again.
+into segments of up to 81 frames. Each segment after the first is handed the
+last frames of the previous one's result to continue (continue_motion), with
+the same seed, so the character stays the same person across the cuts.
 """
 import copy
 import json
@@ -109,6 +111,28 @@ def segments(total: int, seg: int = SEG) -> list[tuple[int, int, int]]:
     return res
 
 
+CARRY = 5    # frames of the previous segment's result handed to the next one (continue_motion)
+
+
+def chain(total: int, seg: int = SEG) -> list[tuple[int, int]]:
+    """[(start_frame, frames_to_render)] for rendering a long video in pieces
+    that carry on from each other. Every piece after the first starts CARRY
+    frames before the previous one ended: those frames are given to Wan as
+    the motion to continue (the previous piece's own result), so the character
+    stays the same person, and Wan returns only the frames after them."""
+    def pad(n):                                     # Wan needs 4k+1 frames
+        return 4 * ((max(n, 1) - 1 + 3) // 4) + 1
+    out, start, n = [], 0, min(seg, pad(total))
+    out.append((0, n))
+    done = n
+    while done < total:
+        start = done - CARRY
+        n = min(seg, max(pad(total - start), 2 * CARRY - 1))
+        out.append((start, n))
+        done = start + n
+    return out
+
+
 def _find(api: dict, cls: str, title: str = "") -> list[str]:
     return [k for k, v in api.items() if v["class_type"] == cls
             and (not title or title.lower() in str(v.get("_meta", {}).get("title", "")).lower())]
@@ -129,7 +153,7 @@ def _prune(api: dict, keep_outputs: list[str]) -> dict:
 
 def build(kind: str, object_info: dict, *, video: str, image: str = "", prompt: str = "",
           width: int = 832, height: int = 480, frames: int = SEG, low_memory: bool = False,
-          target: str = "") -> dict:
+          target: str = "", motion: str = "") -> dict:
     """API prompt for one segment. `video`/`image` are names already uploaded
     to ComfyUI's input folder. low_memory: see low_vram(). target: the
     chosen person's face per frame, JSON for StudioPoseAndFaceDetection
@@ -157,6 +181,15 @@ def build(kind: str, object_info: dict, *, video: str, image: str = "", prompt: 
                 api[kk]["inputs"]["value"] = val
         for k in _find(api, "CLIPTextEncode", "positive"):
             api[k]["inputs"]["text"] = (prompt or "a person, natural movement, realistic, high quality") + HANDS
+        if motion:      # carry on from the previous segment's last frames
+            src = _find(api, "VHS_LoadVideo")
+            if src:
+                api["studio_motion"] = {"class_type": "VHS_LoadVideo", "_meta": {"title": "studio_motion"},
+                                        "inputs": {k: v for k, v in api[src[0]]["inputs"].items() if not isinstance(v, list)}}
+                api["studio_motion"]["inputs"]["video"] = motion
+                for k in _find(api, "WanAnimateToVideo"):
+                    api[k]["inputs"].update(continue_motion=["studio_motion", 0], continue_motion_max_frames=CARRY,
+                                            video_frame_offset=0)
         if target:
             for k in _find(api, "PoseAndFaceDetection"):
                 api[k]["class_type"] = PICK_NODE

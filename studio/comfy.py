@@ -256,13 +256,14 @@ def _upload(base: str, path: str) -> str:
     return (j.get("subfolder") + "/" if j.get("subfolder") else "") + j["name"]
 
 
-def _reseed(api: dict) -> None:
+def _reseed(api: dict, seed: int = 0) -> None:
+    """A new seed, or `seed` everywhere (the same for every segment of one video)."""
     for n in api.values():
         for k in ("seed", "noise_seed"):
             if isinstance((n.get("inputs") or {}).get(k), int):
-                n["inputs"][k] = random.randint(1, 2 ** 31)
+                n["inputs"][k] = seed or random.randint(1, 2 ** 31)
         if n.get("class_type") == "PrimitiveInt" and "seed" in str((n.get("_meta") or {}).get("title", "")).lower():
-            n["inputs"]["value"] = random.randint(1, 2 ** 31)
+            n["inputs"]["value"] = seed or random.randint(1, 2 ** 31)
 
 
 def _queue(base: str, api: dict, dest: str, progress=None, cancel=None, timeout: float = 6 * 3600) -> str:
@@ -404,14 +405,16 @@ def run_recipe(kind: str, out: str, *, video: str, image: str = "", prompt: str 
     if missing:
         raise ComfyError("ב-ComfyUI חסרים תוספים: " + ", ".join(missing) + ". הריצו שוב את ההתקנה האוטומטית.")
     img_name = _upload(base, image) if image else ""
-    segs = recipes.segments(total, recipes.seg_len(srv["vram_gb"], w, h))
+    segs = recipes.chain(total, recipes.seg_len(srv["vram_gb"], w, h))
+    seed = random.randint(1, 2 ** 31)       # one seed for the whole video: the same look in every segment
+    tail = []                               # the last frames of the previous segment's result
     tmpdir = tempfile.mkdtemp(prefix="studio-seg-")
     tmp_video = out + ".frames.mp4"
     wr = ff.Writer(tmp_video, W, H, recipes.FPS)
     kept = seen = 0
     t0 = time.time()
     try:
-        for i, (start, n, skip) in enumerate(segs):
+        for i, (start, n) in enumerate(segs):
             if cancel is not None and cancel.is_set():
                 raise ff.Cancelled()
             seg = os.path.join(tmpdir, f"seg{i}.mp4")
@@ -427,22 +430,34 @@ def run_recipe(kind: str, out: str, *, video: str, image: str = "", prompt: str 
                 pts = faceswap.face_points(models_dir, ff.read_frames(seg, w, h), target_embedding)
                 seen += sum(p is not None for p in pts)
                 target = json.dumps({"points": pts})
+            motion = ""
+            if tail and kind == "character":
+                mp = os.path.join(tmpdir, f"motion{i}.mp4")
+                mw = ff.Writer(mp, w, h, recipes.FPS, crf=8)
+                for fr in tail:
+                    mw.write(fr)
+                mw.close()
+                motion = _upload(base, mp)
             try:
                 api = recipes.build(kind, oi, video=_upload(base, seg), image=img_name, prompt=prompt,
                                     width=w, height=h, frames=n, low_memory=recipes.low_vram(srv["vram_gb"]),
-                                    target=target)
+                                    target=target, motion=motion)
             except wfconvert.ConvertError as e:
                 raise ComfyError(str(e))
-            _reseed(api)
+            _reseed(api, seed)
 
             def seg_progress(p, msg, i=i):
                 if progress:
                     progress(min(0.97, (i + p) / len(segs)),
                              f"קטע {i + 1} מתוך {len(segs)} · {msg}")
             got = _queue(base, api, os.path.join(tmpdir, f"out{i}"), seg_progress, cancel)
-            for j, fr in enumerate(ff.read_frames(got, w, h)):
-                if j < skip:
-                    continue
+            frames = list(ff.read_frames(got, w, h))
+            # Wan drops the carried frames itself; a workflow that does not gets them dropped here
+            skip = recipes.CARRY if i and len(frames) >= n else 0
+            if i and not frames[skip:]:
+                raise ComfyError("ComfyUI לא החזיר פריימים חדשים בקטע " + str(i + 1))
+            tail = frames[-recipes.CARRY:]
+            for fr in frames[skip:]:
                 if kept >= total:
                     break
                 wr.write(fr if (W, H) == (w, h) else _sharpen_up(fr, W, H))

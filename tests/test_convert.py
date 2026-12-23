@@ -175,9 +175,27 @@ check("size: 480 / 360 on request, whatever the card",
       recipes.size_for(1920, 1080, 4.0, "480") == (848, 480) and recipes.size_for(1920, 1080, 24.0, "360") == (640, 368))
 check("segments: 480p on 4GB goes in 45-frame segments, 360p and 8GB stay at 81",
       (recipes.seg_len(4.0, 848, 480), recipes.seg_len(4.0, 640, 368), recipes.seg_len(8.0, 848, 480)) == (45, 81, 81))
-check("segments of 49: 7s covered, joined without gaps",
-      sum(n - k for _, n, k in recipes.segments(112, 49)) == 112 and all(n == 49 for _, n, _ in recipes.segments(112, 49)),
-      recipes.segments(112, 49))
+def _covered(segs):
+    got, done = [], 0
+    for i, (s0, n) in enumerate(segs):
+        new = range(s0 + (recipes.CARRY if i else 0), s0 + n)
+        assert i == 0 or s0 == done - recipes.CARRY, segs      # starts on the frames it carries on from
+        got += list(new)
+        done = s0 + n
+    return got
+
+
+ch = recipes.chain(112, 45)
+check("chain of 45: 7s covered once, each piece carries on from the last 5 frames",
+      _covered(ch)[:112] == list(range(112)) and all((n - 1) % 4 == 0 for _, n in ch) and ch[0] == (0, 45), ch)
+check("chain: short video = one piece; tail piece only as long as needed",
+      recipes.chain(30, 81) == [(0, 33)] and recipes.chain(90, 81) == [(0, 81), (76, 17)], recipes.chain(90, 81))
+mot = recipes.build("character", fake_info(recipes._ui("character")), video="s.mp4", image="r.png", motion="m.mp4")
+wan = [v for v in mot.values() if v["class_type"] == "WanAnimateToVideo"]
+check("continue_motion: the previous frames are loaded and wired into Wan",
+      mot.get("studio_motion", {}).get("inputs", {}).get("video") == "m.mp4" and wan
+      and wan[0]["inputs"]["continue_motion"] == ["studio_motion", 0]
+      and wan[0]["inputs"]["continue_motion_max_frames"] == recipes.CARRY, wan)
 check("delivered size: back up toward the source, never below the render",
       (comfy.out_size(1920, 1080, 640, 368), comfy.out_size(640, 360, 848, 480), comfy.out_size(3840, 2160, 848, 480))
       == ((1878, 1080), (848, 480), (1920, 1086)),
@@ -238,6 +256,7 @@ class Fake(BaseHTTPRequestHandler):
         elif self.path == "/prompt":
             seen["prompts"] += 1
             seen["last"] = json.loads(body)["prompt"]
+            seen.setdefault("all", []).append(seen["last"])
             self._send(json.dumps({"prompt_id": f"p{seen['prompts']}"}).encode())
 
 
@@ -252,7 +271,19 @@ frames = sum(1 for _ in ff.read_frames(out, 64, 64))
 check("segmented run: 7s at 16fps = 112 frames in 2 segments", res["segments"] == 2 and frames == 112, (res, frames))
 check("segmented run: original sound added back", o["has_audio"] and abs(o["duration"] - 7) < 0.3, o)
 check("segmented run: size follows the video (16:9 -> 848x480)", (o["width"], o["height"]) == (848, 480), o)
-check("segmented run: one upload per segment + the photo", seen["uploads"] == 3 and seen["prompts"] == 2, seen)
+check("segmented run: one upload per segment, the photo, and the carried frames", seen["uploads"] == 4 and seen["prompts"] == 2,
+      seen["uploads"])
+
+
+def _seeds(api):
+    return sorted({v["inputs"][k] for v in api.values() for k in ("seed", "noise_seed") if isinstance(v["inputs"].get(k), int)}
+                  | {v["inputs"]["value"] for v in api.values() if v["class_type"] == "PrimitiveInt"
+                     and "seed" in str(v.get("_meta", {}).get("title", "")).lower()})
+
+
+a1, a2 = seen["all"][-2:]
+check("segmented run: same seed in every segment, second one carries on from the first",
+      _seeds(a1) and _seeds(a1) == _seeds(a2) and "studio_motion" not in a1 and "studio_motion" in a2, (_seeds(a1), _seeds(a2)))
 check("segmented run on 8GB: full VAE decode", "VAEDecode" in {v["class_type"] for v in seen["last"].values()})
 seen["vram"] = 4
 comfy.run_recipe("character", out, video=SRC, image=img, prompt="", url=f"http://127.0.0.1:{srv.server_port}",

@@ -668,7 +668,8 @@ function loadStatus() {
       api('POST', '/api/setup-comfy').then(function () { refreshJobs(); loadStatus(); }).catch(function (e) { alert(e.message); loadStatus(); });
     });
     function wf(w) { return w.ready ? '<span class="ok">נטען</span>' : w.error ? '<span class="bad">' + esc(w.error) + '</span>' : '<span class="mut">לא נדרש (משתמשים בתבנית המובנית)</span>'; }
-    $('comfy').innerHTML = '<span>ComfyUI</span><span class="' + (c ? 'ok' : 'warn') + '">' + (c ? 'פועל ב-' + esc(c.url) + ' · ' + esc(c.device) + ' · ' + c.vram_gb + 'GB' : 'לא פועל כרגע') + '</span>'
+    $('comfy').innerHTML = '<span>ComfyUI</span><span class="' + (c ? 'ok' : b.installed.length ? 'mut' : 'warn') + '">' + (c ? 'פועל ב-' + esc(c.url) + ' · ' + esc(c.device) + ' · ' + c.vram_gb + 'GB'
+      : b.installed.length ? 'כבוי עכשיו. יופעל לבד כשמריצים החלפת דמות מלאה או עריכה לפי תיאור' : 'לא פועל') + '</span>'
       + '<span>Workflow משלכם להחלפת דמות</span>' + wf(wc) + '<span>Workflow משלכם לעריכה לפי תיאור</span>' + wf(we);
     $('comfy-url').value = s.comfy_url || '';
     var wanOk = hasChar || wc.ready, inp = document.querySelector('input[name=engine][value=wan]');

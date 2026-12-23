@@ -275,6 +275,33 @@ except comfy.ComfyError:
     check("comfy accepts editor-format workflows", False)
 srv.shutdown()
 
+# ---- the timeline renderer ------------------------------------------------
+from studio import timeline  # noqa: E402
+P = timeline.normalize({"aspect": "9:16", "quality": 720, "clips": [
+    {"path": VID, "in": 0, "out": 2, "trans": {"type": "slideleft", "dur": 5}},
+    {"path": VID, "in": 0, "out": 0.4, "speed": 2, "trans": {"type": "fade", "dur": 0.3}},
+    {"path": VID, "in": 1, "out": 2, "trans": {"type": "bogus"}},
+    {"path": "/nope.mp4"}],
+    "texts": [{"text": "  "}, {"text": "x", "start": -3, "end": 99}]})
+cl = P["clips"]
+check("timeline: missing files dropped, sizes from the format", len(cl) == 3 and (P["w"], P["h"]) == (720, 1280))
+check("timeline: a transition is at most ~half the shorter clip", cl[0]["trans"]["dur"] == 0.09 and cl[1]["trans"]["dur"] == 0.09,
+      [c["trans"] for c in cl])
+check("timeline: unknown transition = cut; starts follow the overlaps",
+      cl[2]["trans"]["type"] == "none" and abs(cl[1]["start"] - 1.91) < 1e-6 and abs(P["total"] - (2 + 0.2 + 1 - 0.18)) < 1e-6,
+      (cl[1]["start"], P["total"]))
+check("timeline: empty text dropped, times clamped", len(P["texts"]) == 1 and P["texts"][0]["start"] == 0
+      and P["texts"][0]["end"] == P["total"], P["texts"])
+for st in timeline.STYLES:
+    lay = timeline.text_layer({"text": "שלום Hello", "size": 0.08, "color": "#ffcc00", "bg": "#7c5cff", "style": st,
+                               "weight": 800}, 720)
+    check(f"timeline: text style '{st}' draws", lay is not None and lay.shape[2] == 4 and lay[..., 3].max() == 255)
+try:
+    timeline.normalize({"clips": [{"path": "/nope.mp4"}]})
+    check("timeline: nothing to render is explained", False)
+except timeline.TimelineError:
+    check("timeline: nothing to render is explained", True)
+
 # ---- web app ------------------------------------------------------------
 from studio import app as webapp  # noqa: E402
 
@@ -322,6 +349,53 @@ check("swap needs consent", r.status_code == 400 and "זכות" in r.get_json()[
 r = c.post("/api/jobs", json={"type": "swap", "video": up["token"], "images": [im["token"]], "consent": True, "engine": "wan"})
 check("full swap explains it is not installed", r.status_code == 400 and "התקן מנוע מלא" in r.get_json()["error"], r.get_json())
 check("ad needs app name", c.post("/api/jobs", json={"type": "ad", "video": up["token"]}).status_code == 400)
+
+# the character gallery
+g = c.get("/api/characters").get_json()["characters"]
+check("gallery: the 10 built-in characters, served", len(g) == 10 and all(x["builtin"] for x in g)
+      and c.get(g[0]["url"]).status_code == 200 and webapp._path(g[0]["token"], webapp.IMAGE), g[:1])
+check("gallery: no path tricks", webapp._path("c:../app.py") == "" and webapp._path("c:..\\x") == "")
+with open(os.path.join(ROOT, "studio", "characters", "char01.jpg"), "rb") as f:
+    mine = c.post("/api/upload", data={"file": (io.BytesIO(f.read()), "me.jpg")}).get_json()
+r = c.post("/api/characters", json={"token": mine["token"], "name": "אני"}).get_json()
+g2 = c.get("/api/characters").get_json()["characters"]
+check("gallery: a photo of mine is kept, with its name", len(g2) == 11 and g2[-1]["name"] == "אני" and not g2[-1]["builtin"]
+      and c.get(r["character"]["url"]).status_code == 200, r)
+check("gallery: built-in ones cannot be deleted", c.delete("/api/characters/char01.jpg").status_code == 400)
+check("gallery: mine can", c.delete("/api/characters/" + r["character"]["token"][2:]).status_code == 200
+      and len(c.get("/api/characters").get_json()["characters"]) == 10)
+r = c.post("/api/jobs", json={"type": "swap", "video": up["token"], "images": [g[3]["token"]], "consent": True, "engine": "wan"})
+check("gallery character accepted as the new character", r.status_code == 400 and "התקן מנוע מלא" in r.get_json()["error"], r.get_json())
+
+# the timeline editor: projects, pictures for the timeline, export
+pid = c.post("/api/projects").get_json()["id"]
+pr = {"name": "בדיקה", "aspect": "1:1", "quality": 720, "fit": "blur", "clips": [
+    {"src": up["token"], "kind": "video", "in": 0.5, "out": 2.5, "speed": 2, "trans": {"type": "fade", "dur": 0.4}},
+    {"src": g[0]["token"], "kind": "image", "dur": 1.5}],
+    "texts": [{"text": "שלום", "start": 0, "end": 1.5, "style": "outline", "anim": "pop"}],
+    "stickers": [{"src": g[1]["token"], "start": 0.2, "end": 2, "w": 0.2}], "audio": [{"src": up["token"], "start": 0.5, "volume": 0.5}]}
+check("project saved and read back", c.put("/api/projects/" + pid, json=pr).status_code == 200
+      and c.get("/api/projects/" + pid).get_json()["project"]["name"] == "בדיקה"
+      and any(x["id"] == pid for x in c.get("/api/projects").get_json()["projects"]))
+check("project ids are checked", c.get("/api/projects/..%2Fjobs").status_code in (400, 404) and c.put("/api/projects/x", json={}).status_code == 400)
+fs = c.get("/api/filmstrip?n=4&token=" + up["token"])
+wv = c.get("/api/wave?token=" + up["token"])
+check("filmstrip and waveform pictures", fs.status_code == 200 and fs.data[:2] == b"\xff\xd8" and wv.status_code == 200
+      and wv.data[:4] == b"\x89PNG", (fs.status_code, wv.status_code))
+check("filmstrip refuses unknown media", c.get("/api/filmstrip?token=u:nope.mp4").status_code == 404)
+check("export needs a clip", c.post("/api/jobs", json={"type": "timeline", "project": {"clips": []}}).status_code == 400)
+jid = c.post("/api/jobs", json={"type": "timeline", "project": pr}).get_json()["id"]
+for _ in range(400):
+    j = next(x for x in c.get("/api/jobs").get_json()["jobs"] if x["id"] == jid)
+    if j["status"] in ("done", "error"):
+        break
+    time.sleep(0.25)
+o = ff.probe(os.path.join(os.environ["STUDIO_DATA"], "outputs", j["url"].split("/")[-1])) if j.get("url") else {}
+# 1s video (2x) + 1.5s picture - 0.4s fade = 2.1s, 720x720 with sound
+check("timeline export: length, size, sound", j["status"] == "done" and abs(o.get("duration", 0) - 2.1) < 0.1
+      and (o["width"], o["height"]) == (720, 720) and o["has_audio"], (j.get("error"), o))
+c.delete("/api/projects/" + pid)
+check("project deleted", c.get("/api/projects/" + pid).status_code == 404)
 real_dl = webapp.setup_models.download
 webapp.setup_models.download = lambda progress=None, cancel=None: {"downloaded": []}
 r = c.post("/api/setup-models")

@@ -1,0 +1,52 @@
+[
+ {
+  "file": "char01.jpg",
+  "name": "גבר עם זקן, טישרט זית",
+  "gender": "m"
+ },
+ {
+  "file": "char02.jpg",
+  "name": "בחור מחייך, סווטשירט אפור",
+  "gender": "m"
+ },
+ {
+  "file": "char03.jpg",
+  "name": "גבר מבוגר, חולצה מכופתרת",
+  "gender": "m"
+ },
+ {
+  "file": "char04.jpg",
+  "name": "בחור מתולתל, קפוצ'ון שחור",
+  "gender": "m"
+ },
+ {
+  "file": "char05.jpg",
+  "name": "גבר קירח, קפוצ'ון חום",
+  "gender": "m"
+ },
+ {
+  "file": "char06.jpg",
+  "name": "אישה, שיער כהה ארוך",
+  "gender": "f"
+ },
+ {
+  "file": "char07.jpg",
+  "name": "אישה בלונדינית מתולתלת",
+  "gender": "f"
+ },
+ {
+  "file": "char08.jpg",
+  "name": "אישה, שיער שחור וחולצה בהירה",
+  "gender": "f"
+ },
+ {
+  "file": "char09.jpg",
+  "name": "צעירה ג'ינג'ית עם נמשים",
+  "gender": "f"
+ },
+ {
+  "file": "char10.jpg",
+  "name": "אישה, שיער חום עד הכתפיים",
+  "gender": "f"
+ }
+]

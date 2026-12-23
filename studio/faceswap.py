@@ -69,13 +69,13 @@ def _soft_box(size: int, border: float = 0.12, blur: float = 0.10) -> np.ndarray
 class FaceEngine:
     _lock = threading.Lock()
 
-    def __init__(self, models_dir: str):
+    def __init__(self, models_dir: str, providers: list | None = None, swapper: bool = True):
         import onnxruntime as ort
         self.dir = models_dir
         miss = missing_models(models_dir)
         if miss:
             raise RuntimeError("חסרים קובצי מודל: " + ", ".join(miss) + " - הריצו install.bat")
-        self.providers = hw.ort_providers()
+        self.providers = providers or hw.ort_providers()
         so = ort.SessionOptions()
         so.log_severity_level = 3
         if "DmlExecutionProvider" in self.providers:
@@ -84,8 +84,8 @@ class FaceEngine:
         self._so, self._ort = so, ort
         self.det = self._load("scrfd_2.5g.onnx")
         self.rec = self._load("arcface_w600k_r50.onnx")
-        self.swp = self._load("inswapper_128.onnx")
-        self.emap = self._emap(os.path.join(models_dir, "inswapper_128.onnx"))
+        self.swp = self._load("inswapper_128.onnx") if swapper else None
+        self.emap = self._emap(os.path.join(models_dir, "inswapper_128.onnx")) if swapper else None
         self._occ = self._enh = None
         self.mask128 = _soft_box(128)
         self.mask512 = _soft_box(512, 0.10, 0.06)
@@ -261,6 +261,7 @@ def _compose(A: np.ndarray, B: np.ndarray) -> np.ndarray:
 
 
 _engine: FaceEngine | None = None
+_finder: FaceEngine | None = None
 
 
 def engine(models_dir: str) -> FaceEngine:
@@ -271,14 +272,61 @@ def engine(models_dir: str) -> FaceEngine:
         return _engine
 
 
+def finder(models_dir: str) -> FaceEngine:
+    """Detection + identity only, on the CPU: used next to ComfyUI, which
+    needs the whole graphics card for itself."""
+    global _finder
+    with FaceEngine._lock:
+        if _finder is None:
+            _finder = FaceEngine(models_dir, ["CPUExecutionProvider"], swapper=False)
+        return _finder
+
+
+def face_points(models_dir: str, frames, embedding, thr: float = 0.30, recheck: int = 8) -> list:
+    """Where the chosen person's face is in each frame: [[x, y] | None, ...].
+    A frame where they are not seen (turned away, out of shot) gets None.
+    Identity is checked every `recheck` frames; in between, the face that
+    continues the last confirmed one (same place, same size) is taken as is."""
+    eng = finder(models_dir)
+    temb = np.asarray(embedding, np.float32)
+    out, last, checked = [], None, -999
+    for i, fr in enumerate(frames):
+        faces = [f for f in eng.detect(fr, 0.45) if min(f["bbox"][2] - f["bbox"][0], f["bbox"][3] - f["bbox"][1]) >= 12]
+        pick = None
+        if last is not None and i - checked < recheck:
+            near = max(faces, key=lambda f: _iou(f["bbox"], last), default=None)
+            if near is not None and _iou(near["bbox"], last) > 0.4:
+                pick = near
+        if pick is None:
+            best = thr
+            for f in faces:
+                sim = float(eng.embed(fr, f["kps"]) @ temb)
+                if last is not None and _iou(f["bbox"], last) > 0.2:
+                    sim += 0.05      # the same place as a moment ago: a small vote for continuity
+                if sim > best:
+                    best, pick = sim, f
+            if pick is not None:
+                checked = i
+        if pick is None:
+            out.append(None)
+            if i - checked >= recheck:
+                last = None
+            continue
+        x1, y1, x2, y2 = (float(v) for v in pick["bbox"])
+        out.append([round((x1 + x2) / 2, 1), round((y1 + y2) / 2, 1)])
+        last = pick["bbox"]
+    return out
+
+
 # ---- who is in the video -------------------------------------------------
-def find_people(models_dir: str, video: str, out_dir: str, samples: int = 10) -> list[dict]:
+def find_people(models_dir: str, video: str, out_dir: str, samples: int = 0) -> list[dict]:
     """Sample frames, group faces by identity, save one thumbnail per person.
     -> [{id, thumb, count, embedding}] biggest/most frequent first."""
     eng = engine(models_dir)
     info = ff.probe(video)
     w, h = ff.fit(info["width"], info["height"], 1280)
     dur = max(info["duration"], 0.1)
+    samples = samples or int(min(40, max(12, dur * 2)))
     people: list[dict] = []
     for i in range(samples):
         t = dur * (i + 0.5) / samples
@@ -305,6 +353,18 @@ def find_people(models_dir: str, video: str, out_dir: str, samples: int = 10) ->
                 s = max(x2 - x1, y2 - y1) / 2 + pad
                 a, b, c, d = int(max(0, cx - s)), int(max(0, cy - s)), int(min(w, cx + s)), int(min(h, cy + s))
                 hit["best"], hit["img"] = area, fr[b:d, a:c].copy()
+    merged: list[dict] = []          # one person seen from two angles can start two groups
+    for p in sorted(people, key=lambda p: p["count"], reverse=True):
+        hit = next((q for q in merged if float(q["emb"] @ p["emb"]) > 0.42), None)
+        if hit is None:
+            merged.append(p)
+            continue
+        hit["sum"] += p["sum"]
+        hit["emb"] = hit["sum"] / np.linalg.norm(hit["sum"])
+        hit["count"] += p["count"]
+        if p["best"] > hit["best"]:
+            hit["best"], hit["img"] = p["best"], p["img"]
+    people = merged
     people.sort(key=lambda p: (p["count"], p["best"]), reverse=True)
     res = []
     for i, p in enumerate(people[:8]):

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>סטודיו וידאו מקומי</title>
+<link rel="stylesheet" href="/static/editor.css">
 <style>
 :root{--bg:#0e0f13;--panel:#171920;--panel2:#1e212b;--line:#2a2e3a;--txt:#eceef4;--mut:#9aa1b2;--acc:#7c5cff;--acc2:#a48bff;--ok:#3ecf8e;--bad:#ff6b6b;--warn:#f5b74f;--r:14px}
 *{box-sizing:border-box}
@@ -56,7 +57,16 @@ textarea{resize:vertical;min-height:70px}
 .chk input{margin-top:4px;accent-color:var(--acc)}
 .people{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
 .people button{background:var(--panel2);border:2px solid var(--line);border-radius:14px;padding:4px;cursor:pointer;width:86px}
-.people button.on{border-color:var(--acc)}
+.people button.on{border-color:var(--acc);box-shadow:0 0 0 3px rgba(168,85,247,.25)}
+.people button b{display:block;font-size:13px;margin-top:4px}
+.people .all{display:flex;flex-direction:column;align-items:center;justify-content:center;height:74px;border-radius:10px;background:var(--panel);font-size:26px;color:var(--mut)}
+.gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:8px;max-height:340px;overflow:auto;padding:2px}
+.gal button{position:relative;background:var(--panel2);border:2px solid var(--line);border-radius:12px;padding:0;cursor:pointer;overflow:hidden;aspect-ratio:9/14;color:#fff}
+.gal button img{width:100%;height:100%;object-fit:cover;object-position:50% 25%;display:block}
+.gal button span{position:absolute;inset-inline:0;bottom:0;font-size:11px;line-height:1.25;padding:14px 5px 5px;background:linear-gradient(transparent,rgba(0,0,0,.8));text-align:center}
+.gal button.on{border-color:var(--acc);box-shadow:0 0 0 3px rgba(168,85,247,.35)}
+.gal button i{position:absolute;top:4px;inset-inline-start:4px;width:20px;height:20px;border-radius:50%;background:rgba(0,0,0,.65);font-style:normal;font-size:13px;line-height:20px;display:none}
+.gal button:hover i{display:block}
 .people img{width:74px;height:74px;border-radius:10px;display:block;object-fit:cover}
 .people span{font-size:12px;color:var(--mut)}
 .go{background:linear-gradient(135deg,var(--acc),#9a6bff);border:0;border-radius:12px;padding:12px 22px;font-weight:800;font-size:16px;color:#fff;cursor:pointer;margin-top:16px}
@@ -83,6 +93,9 @@ ol li{margin-bottom:5px}
 code{background:#262a38;border-radius:6px;padding:1px 6px;font-size:13px;direction:ltr;display:inline-block}
 .empty{color:var(--mut);text-align:center;padding:26px 8px;font-size:14px}
 .hide{display:none!important}
+.mut{color:var(--mut)}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:spin .8s linear infinite;vertical-align:-2px;margin-left:6px}
+@keyframes spin{to{transform:rotate(360deg)}}
 input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);border:1px solid var(--line);border-radius:10px}
 </style>
 </head>
@@ -93,7 +106,8 @@ input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);bo
 </header>
 <nav id="nav">
   <button data-tab="swap" class="on">החלפת דמות</button>
-  <button data-tab="edit">עריכת סרטון</button>
+  <button data-tab="studio">עורך וידאו</button>
+  <button data-tab="edit">עריכה מהירה</button>
   <button data-tab="ad">פרסומת לאפליקציה</button>
   <button data-tab="engine">מנוע והגדרות</button>
 </nav>
@@ -110,23 +124,18 @@ input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);bo
     <div><label>הסרטון</label><div class="drop" id="d-swap-video"></div></div>
     <div><label>הדמות החדשה (תמונה ברורה של הפנים; אפשר כמה תמונות)</label><div class="drop" id="d-swap-img"></div></div>
   </div>
+  <h3>או בחרו דמות מהגלריה <button class="x" id="gal-save" style="margin-inline-start:8px" hidden>+ שמרו את התמונה שהעליתם בגלריה</button></h3>
+  <div class="gal" id="gal"></div>
   <h3>שיטת ההחלפה</h3>
   <label class="opt on" id="eng-face"><input type="radio" name="engine" value="face" checked>
     <b>החלפת פנים</b><small>מחליף את הפנים בכל פריים ושומר על הגוף, התנועה, הבגדים והרקע. רץ על כל מחשב.</small></label>
   <label class="opt" id="eng-wan"><input type="radio" name="engine" value="wan">
     <b>החלפת דמות מלאה (Wan 2.2 Animate)</b><small id="eng-wan-note">גוף, שיער ובגדים. דורש כרטיס NVIDIA ו-ComfyUI מותקן.</small></label>
 
+  <h3>את מי להחליף?</h3>
+  <div class="sub" id="people-msg">העלו סרטון, והסטודיו ימצא את הדמויות שמופיעות בו.</div>
+  <div class="people" id="people"></div>
   <div id="face-opts">
-    <h3>את מי להחליף?</h3>
-    <div class="seg" id="target">
-      <label><input type="radio" name="target" value="largest" checked><span>הדמות הראשית</span></label>
-      <label><input type="radio" name="target" value="all"><span>כל הפנים בסרטון</span></label>
-      <label><input type="radio" name="target" value="person"><span>לבחור אדם מסוים</span></label>
-    </div>
-    <div id="people-box" class="hide">
-      <button class="btn" id="btn-people" style="margin-top:10px">זהה את האנשים בסרטון</button>
-      <div class="people" id="people"></div>
-    </div>
     <h3>איכות</h3>
     <label class="chk"><input type="checkbox" id="swap-enh"><span>חידוד הפנים (GFPGAN). מומלץ לצילומי תקריב; מאט את העיבוד פי 2 עד 3.</span></label>
     <label class="chk"><input type="checkbox" id="swap-occ" checked><span>לשמור ידיים, מיקרופון או שיער שמסתירים את הפנים</span></label>
@@ -138,11 +147,12 @@ input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);bo
   <div id="wan-opts" class="hide">
     <h3>איכות ואורך</h3>
     <div class="grid">
-      <div><label>איכות</label><select id="wan-q"><option value="auto">אוטומטי לפי הכרטיס</option><option value="fast">מהיר (480p)</option><option value="high">גבוה (720p, דורש 16GB)</option></select></div>
+      <div><label>איכות</label><select id="wan-q"><option value="auto">אוטומטי לפי הכרטיס</option><option value="360">360p, המהיר ביותר</option><option value="480">480p, ידיים ופרטים חדים יותר</option><option value="720">720p (דורש 16GB)</option></select></div>
       <div><label>לעבד עד (שניות, ריק = הכול)</label><input type="number" id="wan-max" min="1" step="1" placeholder="למשל 5"></div>
     </div>
     <h3>תיאור (לא חובה)</h3>
     <textarea id="swap-prompt" dir="auto" placeholder="a woman in a red dress, realistic"></textarea>
+    <div class="note hide" id="wan-q-note">בכרטיס של 4 עד 6GB, 480p מעובד בקטעים קצרים יותר (כ-3 שניות) כדי להיכנס לזיכרון, ולוקח בערך פי 1.5 עד 2 זמן. ידיים קטנות במסך יוצאות חדות יותר. אם מופיעה שגיאת זיכרון, חזרו ל-360p.</div>
     <div class="note" id="wan-note">רץ ב-ComfyUI במחשב הזה, 16 פריימים לשנייה. סרטון ארוך מעובד בקטעים של 5 שניות ומחובר מחדש. כל 5 שניות לוקחות 5 עד 20 דקות, תלוי בכרטיס.</div>
   </div>
   <label class="chk" style="margin-top:16px"><input type="checkbox" id="swap-consent"><span>יש לי זכות להשתמש בסרטון ובדמות, והאנשים המופיעים הסכימו לשימוש.</span></label>
@@ -291,6 +301,57 @@ input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);bo
 </aside>
 </div>
 
+<!-- ================= the timeline editor ================= -->
+<section class="tab ed" id="tab-studio">
+  <div class="ed-top">
+    <input type="text" id="ed-name" dir="auto" title="שם הפרויקט">
+    <button class="btn" id="ed-projects">פרויקטים</button>
+    <button class="btn" id="ed-new">פרויקט חדש</button>
+    <button class="btn" id="ed-undo" title="בטל (Ctrl+Z)">↶ בטל</button>
+    <button class="btn" id="ed-redo" title="חזור (Ctrl+Y)">↷ חזור</button>
+    <select id="ed-aspect" title="פורמט"><option value="9:16">9:16 טיקטוק / רילס</option><option value="1:1">1:1 ריבוע</option><option value="4:5">4:5 פיד</option><option value="16:9">16:9 יוטיוב</option><option value="orig">כמו הסרטון הראשון</option></select>
+    <span class="sp"></span>
+    <span class="ed-exp" id="ed-exp"></span>
+    <button class="go" id="ed-export">ייצוא</button>
+  </div>
+  <div class="ed-main">
+    <div class="ed-bin">
+      <h4>מדיה</h4>
+      <div class="ed-up" id="ed-up">העלו סרטונים, תמונות או מוזיקה<br><small>גררו לכאן או לחצו</small><div class="bar"></div></div>
+      <div class="ed-items" id="ed-items"></div>
+      <h4 style="margin-top:14px">מהתוצאות</h4>
+      <div class="ed-items" id="ed-results"></div>
+    </div>
+    <div class="ed-view">
+      <div class="ed-stage" id="ed-stage">
+        <div class="ed-slot" id="ed-s0"><canvas width="48" height="48"></canvas><video playsinline preload="auto"></video><img alt=""></div>
+        <div class="ed-slot" id="ed-s1"><canvas width="48" height="48"></canvas><video playsinline preload="auto"></video><img alt=""></div>
+        <div class="ed-lay" id="ed-lay"></div>
+      </div>
+      <div class="ed-ctrl">
+        <button id="ed-start" title="להתחלה">⏮</button>
+        <button id="ed-back" title="שנייה אחורה">−1</button>
+        <button class="big" id="ed-play" title="נגן / עצור (רווח)">▶</button>
+        <button id="ed-fwd" title="שנייה קדימה">+1</button>
+        <span class="tm" id="ed-time">0:00.0 / 0:00.0</span>
+      </div>
+      <div class="ed-hint">תצוגה מקדימה מהירה: מעברים מוצגים כהתמזגות, והייצוא מדויק.</div>
+    </div>
+    <div class="ed-insp" id="ed-insp"></div>
+  </div>
+  <div class="ed-tools">
+    <button class="btn" id="ed-split" title="פיצול במיקום הסמן (S)">✂ פיצול</button>
+    <button class="btn" id="ed-dup">שכפול</button>
+    <button class="btn red" id="ed-del" title="מחיקה (Delete)">מחיקה</button>
+    <button class="btn" id="ed-addtext">+ טקסט</button>
+    <span class="sp"></span>
+    <button class="btn" id="ed-zout" title="הקטן">−</button>
+    <button class="btn" id="ed-zfit">התאם</button>
+    <button class="btn" id="ed-zin" title="הגדל">+</button>
+  </div>
+  <div class="ed-tl" id="ed-tl"><div class="ed-tlin" id="ed-tlin"></div></div>
+</section>
+
 <script>
 var $ = function (id) { return document.getElementById(id); };
 var S = { 'swap-video': null, 'swap-img': [], 'edit-video': null, 'edit-music': null, 'edit-img': null,
@@ -351,7 +412,7 @@ function makeDrop(key, o) {
 }
 var VID = 'video/*,.mp4,.mov,.m4v,.webm,.mkv,.avi', IMG = 'image/png,image/jpeg,image/webp', AUD = 'audio/*,.mp3,.m4a,.wav';
 makeDrop('swap-video', { kind: 'video', accept: VID, title: 'העלו סרטון', change: resetPeople });
-makeDrop('swap-img', { kind: 'image', accept: IMG, multi: true, max: 4, title: 'העלו תמונת דמות', hint: 'פנים גלויות, תאורה טובה, מבט למצלמה' });
+makeDrop('swap-img', { kind: 'image', accept: IMG, multi: true, max: 4, title: 'העלו תמונת דמות', hint: 'פנים גלויות, תאורה טובה, מבט למצלמה', change: syncGallery });
 makeDrop('edit-video', { kind: 'video', accept: VID, title: 'העלו סרטון' });
 makeDrop('edit-music', { kind: 'audio', accept: AUD, title: 'העלו מוזיקה' });
 makeDrop('edit-img', { kind: 'image', accept: IMG, title: 'העלו תמונה' });
@@ -364,38 +425,103 @@ makeDrop('ad-music', { kind: 'audio', accept: AUD, title: 'העלו מוזיקה
   makeDrop('wf-' + k, { kind: 'file', accept: '.json,application/json', title: 'גררו לכאן קובץ workflow', url: '/api/workflow/' + k, done: function () { loadStatus(); } });
 });
 
+/* ---------- the character gallery ---------- */
+var GAL = [];
+function loadGallery() {
+  return api('GET', '/api/characters').then(function (j) { GAL = j.characters; syncGallery(); }).catch(function () {});
+}
+function syncGallery() {
+  var picked = (S['swap-img'] || []).map(function (f) { return f.token; });
+  $('gal').innerHTML = GAL.map(function (c, i) {
+    return '<button data-i="' + i + '" class="' + (picked.length === 1 && picked[0] === c.token ? 'on' : '') + '" title="' + esc(c.name) + '"><img src="' + esc(c.url) + '" alt="" loading="lazy"><span>' + esc(c.name) + '</span>'
+      + (c.builtin ? '' : '<i data-del="' + i + '" title="מחק מהגלריה">×</i>') + '</button>';
+  }).join('');
+  var up = (S['swap-img'] || []).filter(function (f) { return f.token.indexOf('u:') === 0; });
+  $('gal-save').hidden = !up.length;
+}
+$('gal').addEventListener('click', function (e) {
+  var d = e.target.dataset.del;
+  if (d != null) {
+    e.stopPropagation();
+    var c = GAL[+d];
+    if (confirm('למחוק את "' + c.name + '" מהגלריה?')) api('DELETE', '/api/characters/' + encodeURIComponent(c.token.slice(2))).then(function () {
+      S['swap-img'] = S['swap-img'].filter(function (f) { return f.token !== c.token; }); DROPS['swap-img'](); loadGallery();
+    }).catch(function (er) { alert(er.message); });
+    return;
+  }
+  var b = e.target.closest('button[data-i]'); if (!b) return;
+  var g = GAL[+b.dataset.i];
+  S['swap-img'] = [{ token: g.token, url: g.url, name: g.name, kind: 'image' }];
+  DROPS['swap-img'](); syncGallery();
+});
+$('gal-save').addEventListener('click', function () {
+  var up = S['swap-img'].filter(function (f) { return f.token.indexOf('u:') === 0; });
+  var name = prompt('שם לדמות בגלריה:', 'הדמות שלי'); if (name == null) return;
+  Promise.all(up.map(function (f) { return api('POST', '/api/characters', { token: f.token, name: name }); }))
+    .then(function (r) { S['swap-img'] = r.map(function (x) { return x.character; }); DROPS['swap-img'](); return loadGallery(); })
+    .catch(function (er) { alert(er.message); });
+});
+loadGallery();
+
 /* ---------- tabs ---------- */
 function showTab(t) {
   document.querySelectorAll('#nav button').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === t); });
   document.querySelectorAll('.tab').forEach(function (s) { s.classList.toggle('on', s.id === 'tab-' + t); });
+  document.body.classList.toggle('ed-on', t === 'studio');
+  if (window.EDITOR) EDITOR.shown(t === 'studio');
   window.scrollTo(0, 0);
 }
 $('nav').addEventListener('click', function (e) { if (e.target.dataset.tab) showTab(e.target.dataset.tab); });
 
 /* ---------- swap ---------- */
 function engine() { return document.querySelector('input[name=engine]:checked').value; }
-function target() { return document.querySelector('input[name=target]:checked').value; }
+function target() { return S.person === 'all' ? 'all' : S.person == null ? 'largest' : 'person'; }
 function syncSwap() {
   var w = engine() === 'wan';
   $('eng-face').classList.toggle('on', !w); $('eng-wan').classList.toggle('on', w);
   $('face-opts').classList.toggle('hide', w); $('wan-opts').classList.toggle('hide', !w);
-  $('people-box').classList.toggle('hide', target() !== 'person');
+  var all = $('people').querySelector('[data-id=all]');
+  if (all) all.classList.toggle('hide', w);
+  if (w && S.person === 'all') pickPerson(S.people && S.people.length ? 0 : null);
 }
-function resetPeople() { S.person = null; $('people').innerHTML = ''; }
-document.querySelectorAll('input[name=engine],input[name=target]').forEach(function (i) { i.addEventListener('change', syncSwap); });
-$('btn-people').addEventListener('click', function () {
-  if (!S['swap-video']) { $('msg-swap').textContent = 'העלו סרטון קודם'; return; }
-  var b = this; b.disabled = true; b.textContent = 'מזהה...';
-  api('POST', '/api/people', { video: S['swap-video'].token }).then(function (j) {
-    $('people').innerHTML = j.people.length ? j.people.map(function (p) {
-      return '<button data-id="' + p.id + '"><img src="' + esc(p.thumb) + '"><span>' + p.count + ' הופעות</span></button>';
-    }).join('') : '<span class="sub">לא נמצאו פנים בסרטון</span>';
-  }).catch(function (e) { $('msg-swap').textContent = e.message; }).then(function () { b.disabled = false; b.textContent = 'זהה את האנשים בסרטון'; });
+function pickPerson(id) {
+  S.person = id;
+  $('people').querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x.dataset.id === String(id)); });
+}
+function resetPeople() {
+  S.person = null; S.people = null; $('people').innerHTML = '';
+  var v = S['swap-video'];
+  if (!v) { $('people-msg').textContent = 'העלו סרטון, והסטודיו ימצא את הדמויות שמופיעות בו.'; return; }
+  if (S.status && S.status.models_missing && S.status.models_missing.length) {
+    $('people-msg').textContent = 'כדי למצוא את הדמויות בסרטון צריך את מודלי הפנים (הכפתור למעלה). בינתיים תוחלף הדמות הגדולה בכל פריים.';
+    return;
+  }
+  var tok = v.token;
+  $('people-msg').innerHTML = '<span class="spin"></span> מזהה את הדמויות בסרטון...';
+  api('POST', '/api/people', { video: tok }).then(function (j) {
+    if (!S['swap-video'] || S['swap-video'].token !== tok) return;      // another video was uploaded meanwhile
+    S.people = j.people;
+    if (!j.people.length) { $('people-msg').textContent = 'לא נמצאו פנים בסרטון. תוחלף הדמות הגדולה בכל פריים.'; return; }
+    $('people-msg').textContent = j.people.length === 1 ? 'נמצאה דמות אחת. היא תוחלף:'
+      : 'נמצאו ' + j.people.length + ' דמויות. בחרו את מי להחליף:';
+    $('people').innerHTML = j.people.map(function (p, i) {
+      return '<button data-id="' + p.id + '"><img src="' + esc(p.thumb) + '" alt=""><b>' + (i === 0 ? 'הדמות הראשית' : 'דמות ' + (i + 1)) + '</b><span>'
+        + p.count + ' הופעות</span></button>';
+    }).join('') + (j.people.length > 1 ? '<button data-id="all"><div class="all"><bdi dir="ltr">+' + j.people.length + '</bdi></div><b>כולם</b><span>רק בהחלפת פנים</span></button>' : '');
+    pickPerson(j.people[0].id);
+    syncSwap();
+  }).catch(function (e) {
+    if (S['swap-video'] && S['swap-video'].token === tok) $('people-msg').textContent = 'זיהוי הדמויות נכשל: ' + e.message + '. תוחלף הדמות הגדולה.';
+  });
+}
+document.querySelectorAll('input[name=engine]').forEach(function (i) { i.addEventListener('change', syncSwap); });
+$('wan-q').addEventListener('change', function () {
+  var g = S.status && S.status.hw && S.status.hw.gpu;
+  $('wan-q-note').classList.toggle('hide', !(this.value === '480' && g && g.vram_gb > 0 && g.vram_gb < 7.5));
 });
 $('people').addEventListener('click', function (e) {
   var b = e.target.closest('button'); if (!b) return;
-  S.person = +b.dataset.id;
-  this.querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x === b); });
+  pickPerson(b.dataset.id === 'all' ? 'all' : +b.dataset.id);
 });
 function submit(kind, body, btn) {
   var m = $('msg-' + kind); m.textContent = ''; btn.disabled = true;
@@ -467,10 +593,12 @@ function renderJobs() {
       var r = j.result || {};
       h += '<video src="' + esc(j.url) + '" poster="' + esc(j.thumb) + '" controls playsinline preload="none"></video>'
         + '<div class="s">' + (r.width ? r.width + 'x' + r.height + ' · ' + (r.duration || 0).toFixed(1) + ' שנ\' · ' : '') + 'עובד ב-' + fmtTime(j.seconds) + (r.faces_swapped != null ? ' · ' + r.faces_swapped + ' החלפות פנים' : '') + (r.captions != null ? ' · ' + r.captions + ' כתוביות' : '') + '</div>'
+        + (r.note ? '<div class="s warn">' + esc(r.note) + '</div>' : '')
         + '<div class="acts" style="margin-top:8px"><a class="btn" href="' + esc(j.url) + '?dl=1">הורדה</a>'
         + (r.srt ? '<a class="btn" href="/media/o/' + encodeURIComponent(r.srt) + '?dl=1">קובץ כתוביות</a>' : '')
         + (j.kind !== 'ad' ? '<button class="btn" data-act="to-ad">צור ממנו פרסומת</button>' : '')
-        + '<button class="btn" data-act="to-edit">ערוך</button>'
+        + '<button class="btn" data-act="to-studio">לעורך</button>'
+        + '<button class="btn" data-act="to-edit">עריכה מהירה</button>'
         + (j.kind !== 'swap' ? '<button class="btn" data-act="to-swap">החלף דמות</button>' : '')
         + '<button class="btn red" data-act="del">מחק</button></div>';
     } else h += '<div class="s ' + (j.status === 'error' ? 'err' : '') + '">' + esc(j.status === 'error' ? j.error : j.message) + '</div><div class="acts" style="margin-top:8px"><button class="btn red" data-act="del">מחק</button></div>';
@@ -480,7 +608,7 @@ function renderJobs() {
 var setupSig = '';
 function refreshJobs() {
   return api('GET', '/api/jobs').then(function (j) {
-    JOBS = j.jobs; renderJobs();
+    JOBS = j.jobs; renderJobs(); if (window.EDITOR) EDITOR.jobs();
     var sig = JOBS.filter(function (x) { return x.kind === 'setup' || x.kind === 'models'; }).map(function (x) { return x.id + x.status; }).join();
     if (sig !== setupSig) { setupSig = sig; loadStatus(); }    // install started / finished: refresh the engine state
   }).catch(function () {});
@@ -490,6 +618,7 @@ $('jobs').addEventListener('click', function (e) {
   var id = e.target.closest('.job').dataset.job, j = JOBS.filter(function (x) { return x.id === id; })[0];
   if (act === 'cancel') api('POST', '/api/jobs/' + id + '/cancel').then(refreshJobs);
   else if (act === 'del') { if (confirm('למחוק את התוצאה?')) api('DELETE', '/api/jobs/' + id).then(refreshJobs).catch(function (er) { alert(er.message); }); }
+  else if (act === 'to-studio') { EDITOR.addResult(j); showTab('studio'); }
   else if (act.indexOf('to-') === 0) {
     var t = act.slice(3), r = j.result || {};
     S[t + '-video'] = { token: j.token, url: j.url, name: j.title, info: { duration: r.duration || 0, width: r.width, height: r.height } };
@@ -506,8 +635,10 @@ $('btn-models').addEventListener('click', function () {
 /* ---------- status ---------- */
 function loadStatus() {
   return api('GET', '/api/status').then(function (s) {
+    var hadMiss = S.status && S.status.models_missing.length;
     S.status = s; syncEdit();
     var miss = s.models_missing.length;
+    if (hadMiss && !miss && S['swap-video'] && !S.people) resetPeople();     // face models just arrived
     $('st-dot').className = 'dot' + (miss ? ' w' : '');
     var dl = JOBS.some(function (x) { return x.kind === 'models' && (x.status === 'queued' || x.status === 'running'); });
     $('st-txt').textContent = miss ? (dl ? 'מוריד את מודלי הפנים...' : 'חסרים מודלי פנים') : 'רץ מקומית · ' + s.hw.accel;
@@ -536,9 +667,9 @@ function loadStatus() {
       this.disabled = true;
       api('POST', '/api/setup-comfy').then(function () { refreshJobs(); loadStatus(); }).catch(function (e) { alert(e.message); loadStatus(); });
     });
-    function wf(w) { return w.ready ? '<span class="ok">נטען</span>' : '<span class="' + (w.error ? 'bad' : 'warn') + '">' + esc(w.error || 'לא נטען') + '</span>'; }
+    function wf(w) { return w.ready ? '<span class="ok">נטען</span>' : w.error ? '<span class="bad">' + esc(w.error) + '</span>' : '<span class="mut">לא נדרש (משתמשים בתבנית המובנית)</span>'; }
     $('comfy').innerHTML = '<span>ComfyUI</span><span class="' + (c ? 'ok' : 'warn') + '">' + (c ? 'פועל ב-' + esc(c.url) + ' · ' + esc(c.device) + ' · ' + c.vram_gb + 'GB' : 'לא פועל כרגע') + '</span>'
-      + '<span>Workflow החלפת דמות</span>' + wf(wc) + '<span>Workflow עריכה לפי תיאור</span>' + wf(we);
+      + '<span>Workflow משלכם להחלפת דמות</span>' + wf(wc) + '<span>Workflow משלכם לעריכה לפי תיאור</span>' + wf(we);
     $('comfy-url').value = s.comfy_url || '';
     var wanOk = hasChar || wc.ready, inp = document.querySelector('input[name=engine][value=wan]');
     inp.disabled = !wanOk; $('eng-wan').classList.toggle('dis', !wanOk);
@@ -554,5 +685,6 @@ $('comfy-save').addEventListener('click', function () {
 });
 syncSwap(); syncEdit(); loadStatus(); refreshJobs();
 </script>
+<script src="/static/editor.js"></script>
 </body>
 </html>

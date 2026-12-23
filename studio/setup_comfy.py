@@ -256,6 +256,7 @@ def install(kinds: list[str] | None = None, progress=None, cancel=None) -> dict:
             raise SetupError("ההתקנה בוטלה")
         _download(url, os.path.join(BUNDLE, "ComfyUI", "models", folder, name), progress,
                   0.2 + span * i, 0.2 + span * (i + 1), name)
+    comfy.sync_nodes()
     done = sorted(set(kinds) | set(comfy.installed_kinds()))
     with open(os.path.join(BUNDLE, "installed.json"), "w", encoding="utf-8") as f:
         json.dump({"kinds": done, "pins": {k: v[1] for k, v in PINS.items()}, "at": time.time()}, f)

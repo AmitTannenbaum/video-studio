@@ -45,6 +45,8 @@ def _ui(kind: str) -> dict:
     return ui
 
 
+HANDS = ", sharp well-formed hands with five distinct fingers"
+PICK_NODE = "StudioPoseAndFaceDetection"
 LOW_VRAM = 7.5               # below this (GB): low-memory mode, see low_vram()
 
 
@@ -55,12 +57,17 @@ def low_vram(vram_gb: float) -> bool:
     return 0 < vram_gb < LOW_VRAM
 
 
+QUALITY = {"360": 640 * 368, "480": 832 * 480, "720": 1280 * 720, "fast": 832 * 480, "high": 1280 * 720}
+
+
 def size_for(src_w: int, src_h: int, vram_gb: float, quality: str = "auto") -> tuple[int, int]:
-    """Output size with the source's shape: ~360p on 4-6GB, ~480p on 8-12GB,
-    ~720p from 16GB."""
-    if quality == "high" or (quality == "auto" and vram_gb >= 15.5):
+    """Output size with the source's shape. auto: ~360p on 4-6GB, ~480p on
+    8-12GB, ~720p from 16GB; or a fixed 360 / 480 / 720."""
+    if quality in QUALITY:
+        area = QUALITY[quality]
+    elif vram_gb >= 15.5:
         area = 1280 * 720
-    elif quality == "auto" and low_vram(vram_gb):
+    elif low_vram(vram_gb):
         area = 640 * 368
     else:
         area = 832 * 480
@@ -70,20 +77,29 @@ def size_for(src_w: int, src_h: int, vram_gb: float, quality: str = "auto") -> t
     return max(256, int(round(w / 16)) * 16), max(256, int(round(h / 16)) * 16)
 
 
-def segments(total: int) -> list[tuple[int, int, int]]:
+def seg_len(vram_gb: float, w: int, h: int) -> int:
+    """Frames per segment. On a small card a bigger picture goes in shorter
+    segments, so the work the model holds at once stays about the same as
+    360p in full segments."""
+    if low_vram(vram_gb) and w * h > 640 * 368 * 1.1:
+        return 4 * int(SEG * 640 * 368 / (w * h) / 4) + 1      # 480p -> 49 frames
+    return SEG
+
+
+def segments(total: int, seg: int = SEG) -> list[tuple[int, int, int]]:
     """[(start_frame, frames_to_render, frames_to_skip_at_its_start)].
     Each later segment re-renders one frame of the previous one (so motion
     carries over) and drops it when joining."""
-    if total <= SEG:                    # one clip, padded up to 4k+1 frames
+    if total <= seg:                    # one clip, padded up to 4k+1 frames
         return [(0, 4 * ((max(total, 1) - 1 + 3) // 4) + 1, 0)]
     out, start = [], 0
     while start < total:
-        if start + SEG >= total:
-            s = max(0, total - SEG)
-            out.append((s, SEG, total - s))      # the tail: keep only what is new
+        if start + seg >= total:
+            s = max(0, total - seg)
+            out.append((s, seg, total - s))      # the tail: keep only what is new
             break
-        out.append((start, SEG, SEG))
-        start += SEG - OVERLAP
+        out.append((start, seg, seg))
+        start += seg - OVERLAP
     # turn "keep" into frames to SKIP at the start of each rendered segment
     res, done = [], 0
     for s, n, _ in out:
@@ -112,9 +128,12 @@ def _prune(api: dict, keep_outputs: list[str]) -> dict:
 
 
 def build(kind: str, object_info: dict, *, video: str, image: str = "", prompt: str = "",
-          width: int = 832, height: int = 480, frames: int = SEG, low_memory: bool = False) -> dict:
+          width: int = 832, height: int = 480, frames: int = SEG, low_memory: bool = False,
+          target: str = "") -> dict:
     """API prompt for one segment. `video`/`image` are names already uploaded
-    to ComfyUI's input folder. low_memory: see low_vram()."""
+    to ComfyUI's input folder. low_memory: see low_vram(). target: the
+    chosen person's face per frame, JSON for StudioPoseAndFaceDetection
+    (studio/comfy_nodes) - without it the model takes the largest person."""
     api = wfconvert.convert(_ui(kind), object_info)
     if low_memory:
         for k in _find(api, "VAEDecode"):           # decode a few frames and a patch at a time
@@ -137,7 +156,11 @@ def build(kind: str, object_info: dict, *, video: str, image: str = "", prompt: 
             for kk in k:
                 api[kk]["inputs"]["value"] = val
         for k in _find(api, "CLIPTextEncode", "positive"):
-            api[k]["inputs"]["text"] = prompt or "a person, natural movement, realistic, high quality"
+            api[k]["inputs"]["text"] = (prompt or "a person, natural movement, realistic, high quality") + HANDS
+        if target:
+            for k in _find(api, "PoseAndFaceDetection"):
+                api[k]["class_type"] = PICK_NODE
+                api[k]["inputs"]["target"] = target
     else:
         outs = _find(api, "SaveVideo")
         if not outs:

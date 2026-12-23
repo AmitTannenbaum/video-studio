@@ -138,7 +138,7 @@ for kind in ("character", "edit"):
         check("character: reference image fed", any(x["inputs"].get("image") == "ref.png" for x in api.values() if x["class_type"] == "LoadImage"))
         wh = sorted((x["_meta"]["title"], x["inputs"]["value"]) for x in api.values() if x["class_type"] == "PrimitiveInt" and x["_meta"]["title"] in ("Width", "Height"))
         check("character: size follows the video", wh == [("Height", 848), ("Width", 480)], wh)
-        check("character: prompt fed", any(x["inputs"].get("text") == "a knight" for x in api.values() if x["class_type"] == "CLIPTextEncode"))
+        check("character: prompt fed (+ a word for the hands)", any(x["inputs"].get("text") == "a knight" + recipes.HANDS for x in api.values() if x["class_type"] == "CLIPTextEncode"))
         check("character: pose + mask nodes kept", {"PoseAndFaceDetection", "Sam2Segmentation", "WanAnimateToVideo"} <= {x["class_type"] for x in api.values()})
     else:
         types = {x["class_type"] for x in api.values()}
@@ -169,6 +169,28 @@ for kind in ("character", "edit"):
         dev = lambda a: [v["inputs"]["onnx_device"] for v in a.values() if v["class_type"] == "OnnxDetectionModelLoader"]
         check("character low memory: pose detector on the CPU",
               dev(normal) == ["CUDAExecutionProvider"] and dev(low) == ["CPUExecutionProvider"], (dev(normal), dev(low)))
+
+# ---- 480p on a small card, the chosen person, delivered size --------------
+check("size: 480 / 360 on request, whatever the card",
+      recipes.size_for(1920, 1080, 4.0, "480") == (848, 480) and recipes.size_for(1920, 1080, 24.0, "360") == (640, 368))
+check("segments: 480p on 4GB goes in 45-frame segments, 360p and 8GB stay at 81",
+      (recipes.seg_len(4.0, 848, 480), recipes.seg_len(4.0, 640, 368), recipes.seg_len(8.0, 848, 480)) == (45, 81, 81))
+check("segments of 49: 7s covered, joined without gaps",
+      sum(n - k for _, n, k in recipes.segments(112, 49)) == 112 and all(n == 49 for _, n, _ in recipes.segments(112, 49)),
+      recipes.segments(112, 49))
+check("delivered size: back up toward the source, never below the render",
+      (comfy.out_size(1920, 1080, 640, 368), comfy.out_size(640, 360, 848, 480), comfy.out_size(3840, 2160, 848, 480))
+      == ((1878, 1080), (848, 480), (1920, 1086)),
+      (comfy.out_size(1920, 1080, 640, 368), comfy.out_size(640, 360, 848, 480), comfy.out_size(3840, 2160, 848, 480)))
+oi = fake_info(recipes._ui("character"))
+plain = recipes.build("character", oi, video="s.mp4", image="r.png")
+picked = recipes.build("character", oi, video="s.mp4", image="r.png", target='{"points": [[1, 2]]}')
+pk = [v for v in picked.values() if v["class_type"] == recipes.PICK_NODE]
+orig = [v for v in plain.values() if v["class_type"] == "PoseAndFaceDetection"]
+check("chosen person: detection node swapped, same wiring, target added",
+      len(pk) == 1 and len(orig) == 1 and "PoseAndFaceDetection" not in {v["class_type"] for v in picked.values()}
+      and {k: v for k, v in pk[0]["inputs"].items() if k != "target"} == orig[0]["inputs"]
+      and pk[0]["inputs"]["target"] == '{"points": [[1, 2]]}', pk)
 
 # ---- segmented run against a fake ComfyUI --------------------------------
 TMP = tempfile.mkdtemp(prefix="studio-conv-")
@@ -239,6 +261,42 @@ o = ff.probe(out)
 types = {v["class_type"] for v in seen["last"].values()}
 check("segmented run on a 4GB card: low-memory prompt, 640x368",
       "VAEDecodeTiled" in types and "VAEDecode" not in types and (o["width"], o["height"]) == (640, 368), (types, o))
+
+# the chosen person: points found per segment and handed to our node
+from studio import faceswap  # noqa: E402
+calls = []
+
+
+def fake_points(models_dir, frames, emb):
+    n = sum(1 for _ in frames)
+    calls.append(n)
+    return [[10.0, 20.0] if i % 2 else None for i in range(n)]
+
+
+faceswap.face_points = fake_points
+seen["vram"] = 8
+res = comfy.run_recipe("character", out, video=SRC, image=img, prompt="", url=f"http://127.0.0.1:{srv.server_port}",
+                       max_seconds=2, target_embedding=[0.0] * 512, models_dir="x")
+check("chosen person, ComfyUI without our node: falls back to the largest, says so",
+      "note" in res and not calls and "PoseAndFaceDetection" in {v["class_type"] for v in seen["last"].values()}, res)
+OI_CHAR[recipes.PICK_NODE] = {"input": {"required": {}}}
+res = comfy.run_recipe("character", out, video=SRC, image=img, prompt="", url=f"http://127.0.0.1:{srv.server_port}",
+                       max_seconds=2, target_embedding=[0.0] * 512, models_dir="x")
+pk = [v for v in seen["last"].values() if v["class_type"] == recipes.PICK_NODE]
+pts = json.loads(pk[0]["inputs"]["target"])["points"] if pk else []
+check("chosen person: one point per segment frame reaches the node", calls == [33] and len(pts) == 33
+      and pts[1] == [10.0, 20.0] and pts[0] is None and "note" not in res, (calls, len(pts), res))
+
+# a bigger source comes back bigger than the render
+BIG = os.path.join(TMP, "big.mp4")
+subprocess.run([ff.exe(), "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30",
+                "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", BIG], check=True)
+seen["vram"] = 4
+res = comfy.run_recipe("character", out, video=BIG, image=img, prompt="", url=f"http://127.0.0.1:{srv.server_port}",
+                       quality="480")
+o = ff.probe(out)
+check("480p on a 4GB card: rendered 848x480, delivered at the source size (1272x720)",
+      res["render"] == "848x480" and (o["width"], o["height"]) == (1272, 720), (res, o))
 srv.shutdown()
 
 print("ALL PASS" if not fails else f"{len(fails)} FAILED: {fails}")

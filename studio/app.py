@@ -15,7 +15,7 @@ from flask import Flask, abort, jsonify, request, send_from_directory
 
 import atexit
 
-from . import __version__, ad, captions, comfy, edit, faceswap, ff, hw, setup_comfy, setup_models
+from . import __version__, ad, captions, comfy, edit, faceswap, ff, hw, setup_comfy, setup_models, timeline
 from .jobs import Jobs
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -67,12 +67,31 @@ def _err(msg: str, code: int = 400):
     return jsonify(error=msg), code
 
 
+CHARS = os.path.join(os.path.dirname(__file__), "characters")      # the gallery that ships with the studio
+
+
+def _chars_dir() -> str:
+    return os.path.join(DATA, "characters")                         # the ones the user added
+
+
+def _char_path(name: str) -> str:
+    name = os.path.basename(name)
+    for d in (_chars_dir(), CHARS):
+        if os.path.isfile(os.path.join(d, name)):
+            return os.path.join(d, name)
+    return os.path.join(CHARS, name)
+
+
 def _path(token: str, exts: tuple = ()) -> str:
-    """'u:<file>' (upload) or 'o:<file>' (earlier result) -> a real path inside our folders."""
-    m = re.fullmatch(r"([uo]):([A-Za-z0-9_.-]+)", str(token or ""))
+    """'u:<file>' (upload), 'o:<file>' (earlier result) or 'c:<file>' (gallery
+    character) -> a real path inside our folders."""
+    m = re.fullmatch(r"([uoc]):([A-Za-z0-9_.-]+)", str(token or ""))
     if not m:
         return ""
-    p = os.path.join(UP if m.group(1) == "u" else OUT, os.path.basename(m.group(2)))
+    if m.group(1) == "c":
+        p = _char_path(m.group(2))
+    else:
+        p = os.path.join(UP if m.group(1) == "u" else OUT, os.path.basename(m.group(2)))
     if not os.path.isfile(p) or (exts and not p.lower().endswith(exts)):
         return ""
     return p
@@ -83,10 +102,18 @@ def index():
     return send_from_directory(app.static_folder, "index.html", max_age=0)
 
 
+@app.get("/fonts/<name>")
+def fonts(name: str):
+    return send_from_directory(os.path.join(os.path.dirname(__file__), "fonts"), os.path.basename(name), max_age=86400)
+
+
 @app.get("/media/<kind>/<name>")
 def media(kind: str, name: str):
-    if kind not in ("u", "o", "p"):
+    if kind not in ("u", "o", "p", "c"):
         abort(404)
+    if kind == "c":
+        p = _char_path(name)
+        return send_from_directory(os.path.dirname(p), os.path.basename(p), max_age=3600)
     base = {"u": UP, "o": OUT, "p": os.path.join(DATA, "people")}[kind]
     return send_from_directory(base, os.path.basename(name), conditional=True,
                                as_attachment=request.args.get("dl") == "1")
@@ -256,10 +283,223 @@ def _finish(out: str, res: dict) -> dict:
     return dict(res or {}, width=info["width"], height=info["height"], duration=round(info["duration"], 2))
 
 
+# ---- the character gallery ---------------------------------------------------
+def _gallery() -> list[dict]:
+    out = []
+    for d, builtin in ((CHARS, True), (_chars_dir(), False)):
+        try:
+            with open(os.path.join(d, "characters.json"), encoding="utf-8") as f:
+                items = json.load(f)
+        except (OSError, ValueError):
+            items = []
+        for c in items:
+            if os.path.isfile(os.path.join(d, c.get("file", ""))):
+                out.append({"token": "c:" + c["file"], "url": "/media/c/" + c["file"], "name": c.get("name") or "",
+                            "builtin": builtin, "kind": "image"})
+    return out
+
+
+def _save_mine(items: list) -> None:
+    os.makedirs(_chars_dir(), exist_ok=True)
+    tmp = os.path.join(_chars_dir(), "characters.json.part")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(items, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, os.path.join(_chars_dir(), "characters.json"))
+
+
+def _mine() -> list:
+    try:
+        with open(os.path.join(_chars_dir(), "characters.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+@app.get("/api/characters")
+def characters():
+    return jsonify(characters=_gallery())
+
+
+@app.post("/api/characters")
+def character_add():
+    """Keep a photo in the gallery: an image already uploaded (token) + a name."""
+    o = request.get_json(silent=True) or {}
+    src = _path(o.get("token"), IMAGE)
+    if not src:
+        return _err("העלו קודם תמונה של הדמות")
+    import cv2
+    import numpy as np
+    img = cv2.imdecode(np.fromfile(src, np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        return _err("לא הצלחתי לקרוא את התמונה")
+    if not faceswap.missing_models(MODELS) and not faceswap.finder(MODELS).detect(img, 0.4):
+        return _err("לא נמצאו פנים בתמונה. בחרו תמונה ברורה עם פנים גלויות.")
+    h, w = img.shape[:2]
+    k = min(1.0, 1600 / max(h, w))
+    if k < 1:
+        img = cv2.resize(img, (int(w * k), int(h * k)), interpolation=cv2.INTER_AREA)
+    name = "mine_" + uuid.uuid4().hex[:10] + ".jpg"
+    os.makedirs(_chars_dir(), exist_ok=True)
+    ff.imwrite(os.path.join(_chars_dir(), name), img)
+    items = _mine() + [{"file": name, "name": (o.get("name") or "").strip()[:60] or "הדמות שלי"}]
+    _save_mine(items)
+    return jsonify(character={"token": "c:" + name, "url": "/media/c/" + name, "name": items[-1]["name"], "builtin": False})
+
+
+@app.delete("/api/characters/<name>")
+def character_delete(name: str):
+    name = os.path.basename(name)
+    items = _mine()
+    if not any(c.get("file") == name for c in items):
+        return _err("אפשר למחוק רק דמויות שהוספתם בעצמכם")
+    _save_mine([c for c in items if c.get("file") != name])
+    try:
+        os.remove(os.path.join(_chars_dir(), name))
+    except OSError:
+        pass
+    return jsonify(ok=True)
+
+
+# ---- the timeline editor --------------------------------------------------
+PROJ = os.path.join(DATA, "projects")
+CACHE = os.path.join(DATA, "cache")
+
+
+def _pid(pid: str) -> str:
+    return pid if re.fullmatch(r"[a-f0-9]{12}", str(pid or "")) else ""
+
+
+@app.get("/api/projects")
+def project_list():
+    os.makedirs(PROJ, exist_ok=True)
+    out = []
+    for n in os.listdir(PROJ):
+        if n.endswith(".json"):
+            try:
+                with open(os.path.join(PROJ, n), encoding="utf-8") as f:
+                    pr = json.load(f)
+                out.append({"id": n[:-5], "name": pr.get("name") or "פרויקט", "saved": os.path.getmtime(os.path.join(PROJ, n)),
+                            "clips": len(pr.get("clips") or [])})
+            except (OSError, ValueError):
+                continue
+    return jsonify(projects=sorted(out, key=lambda x: -x["saved"]))
+
+
+@app.post("/api/projects")
+def project_new():
+    pid = uuid.uuid4().hex[:12]
+    os.makedirs(PROJ, exist_ok=True)
+    pr = {"name": "פרויקט חדש", "aspect": "9:16", "quality": 1080, "fit": "blur", "duck": True,
+          "clips": [], "texts": [], "stickers": [], "audio": []}
+    with open(os.path.join(PROJ, pid + ".json"), "w", encoding="utf-8") as f:
+        json.dump(pr, f, ensure_ascii=False)
+    return jsonify(id=pid, project=pr)
+
+
+@app.get("/api/projects/<pid>")
+def project_get(pid: str):
+    path = os.path.join(PROJ, _pid(pid) + ".json")
+    if not _pid(pid) or not os.path.exists(path):
+        return _err("הפרויקט לא נמצא", 404)
+    with open(path, encoding="utf-8") as f:
+        return jsonify(id=pid, project=json.load(f))
+
+
+@app.put("/api/projects/<pid>")
+def project_save(pid: str):
+    pr = request.get_json(silent=True)
+    if not _pid(pid) or not isinstance(pr, dict):
+        return _err("פרויקט לא תקין")
+    data = json.dumps(pr, ensure_ascii=False)
+    if len(data) > 2_000_000:
+        return _err("הפרויקט גדול מדי")
+    os.makedirs(PROJ, exist_ok=True)
+    tmp = os.path.join(PROJ, pid + ".json.part")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(data)
+    os.replace(tmp, os.path.join(PROJ, pid + ".json"))
+    return jsonify(ok=True)
+
+
+@app.delete("/api/projects/<pid>")
+def project_delete(pid: str):
+    path = os.path.join(PROJ, _pid(pid) + ".json")
+    if _pid(pid) and os.path.exists(path):
+        os.remove(path)
+    return jsonify(ok=True)
+
+
+def _cached(token: str, tag: str, ext: str, make) -> object:
+    """A picture made once per media file (filmstrip, waveform)."""
+    src = _path(token)
+    if not src:
+        abort(404)
+    os.makedirs(CACHE, exist_ok=True)
+    name = f"{os.path.basename(src)}.{tag}.{ext}"
+    dest = os.path.join(CACHE, name)
+    if not os.path.exists(dest) or os.path.getmtime(dest) < os.path.getmtime(src):
+        try:
+            make(src, dest + ".part." + ext)
+            os.replace(dest + ".part." + ext, dest)
+        except Exception:
+            abort(404)
+    return send_from_directory(CACHE, name, max_age=86400)
+
+
+@app.get("/api/filmstrip")
+def filmstrip():
+    """n frames of a video side by side, 90px high: the clip on the timeline."""
+    n = int(_num_arg("n", 10, 2, 30))
+
+    def make(src, dest):
+        dur = max(ff.probe(src)["duration"], 0.1)
+        ff.run(["-i", src, "-vf", f"fps={n / dur:.5f},scale=-2:90,tile={n}x1", "-frames:v", "1", "-q:v", "5", dest])
+    return _cached(request.args.get("token"), f"strip{n}", "jpg", make)
+
+
+@app.get("/api/wave")
+def wave():
+    def make(src, dest):
+        ff.run(["-i", src, "-filter_complex", "aformat=channel_layouts=mono,showwavespic=s=1200x80:colors=#c4b5fd",
+                "-frames:v", "1", dest])
+    return _cached(request.args.get("token"), "wave", "png", make)
+
+
+def _num_arg(name, default, lo, hi):
+    try:
+        return min(hi, max(lo, float(request.args.get(name, default))))
+    except ValueError:
+        return default
+
+
+def _resolve_project(pr: dict) -> dict:
+    """The page's project, with media tokens turned into paths."""
+    out = dict(pr)
+    out["clips"] = [dict(c, path=_path(c.get("src"), IMAGE if c.get("kind") == "image" else VIDEO))
+                    for c in (pr.get("clips") or [])[:200]]
+    out["stickers"] = [dict(x, path=_path(x.get("src"), IMAGE)) for x in (pr.get("stickers") or [])[:50]]
+    out["audio"] = [dict(x, path=_path(x.get("src"), AUDIO + VIDEO)) for x in (pr.get("audio") or [])[:20]]
+    out["texts"] = (pr.get("texts") or [])[:100]
+    return out
+
+
 @app.post("/api/jobs")
 def job_create():
     o = request.get_json(silent=True) or {}
     kind = o.get("type")
+    if kind == "timeline":
+        pr = _resolve_project(o.get("project") or {})
+        if not any(c["path"] for c in pr["clips"]):
+            return _err("אין בציר הזמן אף קליפ. הוסיפו סרטון או תמונה.")
+        if pr.get("subs") and not captions.installed():
+            return _err("רכיב הכתוביות האוטומטיות לא מותקן. הריצו שוב את install.bat")
+        name = _out_name("edit")
+        out = os.path.join(OUT, name)
+
+        def fn(progress, cancel):
+            return _finish(out, timeline.render(pr, out, progress, cancel))
+        title = "עריכה: " + str((o.get("project") or {}).get("name") or "פרויקט")[:40]
+        return jsonify(_public(jobs.add("edit", title, fn, name)))
     video = _path(o.get("video"), VIDEO)
     if not video:
         return _err("העלו סרטון קודם")
@@ -274,7 +514,11 @@ def job_create():
             return _err("העלו תמונה של הדמות החדשה")
         if not o.get("consent"):
             return _err("יש לאשר שיש לכם זכות להשתמש בסרטון ובדמות")
+        chosen = None                           # the person picked from the scan
+        if isinstance(o.get("person"), int):
+            chosen = next((p for p in _people.get(o.get("video")) or [] if p["id"] == o["person"]), None)
         if o.get("engine") == "wan":
+            temb = chosen["embedding"] if chosen and len(_people.get(o.get("video")) or []) > 1 else None
             flow = os.path.join(FLOWS, FLOW_KINDS["character"])
             prompt, url = (o.get("prompt") or "").strip(), _settings().get("comfy_url", "")
             quality, max_s = o.get("quality") or "auto", float(o.get("max_seconds") or 0)
@@ -288,6 +532,7 @@ def job_create():
                 def fn(progress, cancel):
                     return _finish(out, comfy.run_recipe("character", out, video=video, image=refs[0], prompt=prompt,
                                                          url=url, quality=quality, max_seconds=max_s,
+                                                         target_embedding=temb, models_dir=MODELS,
                                                          progress=progress, cancel=cancel))
             else:
                 return _err("המנוע המלא עוד לא הותקן. בלשונית 'מנוע והגדרות' לחצו 'התקן מנוע מלא'.")
@@ -297,11 +542,9 @@ def job_create():
                 return _err("מודלי הפנים עוד לא הותקנו. לחצו 'הורד את מודלי הפנים' בראש הלשונית")
             target, temb = o.get("target") or "largest", None
             if target == "person":
-                ppl = _people.get(o.get("video")) or []
-                hit = next((p for p in ppl if p["id"] == o.get("person")), None)
-                if not hit:
-                    return _err("בחרו את האדם להחלפה מתוך הרשימה")
-                temb = hit["embedding"]
+                if not chosen:
+                    return _err("בחרו את הדמות להחלפה מתוך הרשימה (אם הרשימה נעלמה, העלו את הסרטון שוב)")
+                temb = chosen["embedding"]
             enhance = 0.85 if o.get("enhance") else 0.0
             if enhance and "gfpgan_1.4.onnx" in faceswap.missing_models(MODELS, False):
                 enhance = 0.0

@@ -101,6 +101,22 @@ def installed_kinds() -> list[str]:
         return []
 
 
+NODES_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "comfy_nodes")
+
+
+def sync_nodes() -> None:
+    """Put the studio's own ComfyUI nodes (studio/comfy_nodes) into the
+    bundled ComfyUI, so an update of the studio updates them too."""
+    dest = os.path.join(BUNDLE, "ComfyUI", "custom_nodes")
+    if not os.path.isdir(dest) or not os.path.isdir(NODES_SRC):
+        return
+    for name in os.listdir(NODES_SRC):
+        src = os.path.join(NODES_SRC, name)
+        if os.path.isdir(src):
+            shutil.copytree(src, os.path.join(dest, name), dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+
+
 def ensure_running(url: str = "", progress=None, cancel=None) -> dict:
     """A running ComfyUI: the one at `url`/the usual ports, else start ours."""
     global _proc
@@ -110,6 +126,10 @@ def ensure_running(url: str = "", progress=None, cancel=None) -> dict:
     if not bundle_ready():
         raise ComfyError("ComfyUI לא רץ, וההתקנה האוטומטית עוד לא בוצעה (לשונית 'מנוע והגדרות').")
     if _proc is None or _proc.poll() is not None:
+        try:
+            sync_nodes()
+        except OSError as e:
+            print(f"[comfy] could not copy the studio's nodes: {e}")
         log = open(os.path.join(BUNDLE, "comfyui.log"), "ab")
         _proc = subprocess.Popen(
             [bundle_python(), "main.py", "--listen", "127.0.0.1", "--port", "8188", "--disable-auto-launch",
@@ -130,9 +150,20 @@ def ensure_running(url: str = "", progress=None, cancel=None) -> dict:
     raise ComfyError("ComfyUI לא עלה תוך 5 דקות. פרטים בקובץ comfyui/comfyui.log")
 
 
-def stop_bundled() -> None:
+def stop_bundled(wait: float = 0) -> None:
     if _proc is not None and _proc.poll() is None:
         _proc.terminate()
+        if wait:
+            try:
+                _proc.wait(wait)
+            except subprocess.TimeoutExpired:
+                _proc.kill()
+                _proc.wait(10)
+
+
+def owns_server(srv: dict) -> bool:
+    """The ComfyUI at srv is the one this studio started."""
+    return _proc is not None and _proc.poll() is None and srv.get("url") == "http://127.0.0.1:8188"
 
 
 # ---- workflows the user brings ------------------------------------------
@@ -266,7 +297,7 @@ def _queue(base: str, api: dict, dest: str, progress=None, cancel=None, timeout:
                 if m and m[0] == "execution_error":
                     msg = f"{m[1].get('node_type', '')}: {m[1].get('exception_message', '')}"
             if "out of memory" in msg.lower() or "allocation" in msg.lower():
-                msg += " - אין מספיק זיכרון בכרטיס המסך. נסו איכות 'מהיר' או סרטון קצר יותר."
+                msg += " - אין מספיק זיכרון בכרטיס המסך. נסו איכות 360p או קטע קצר יותר."
             raise ComfyError("ComfyUI נכשל בעיבוד. " + msg.strip())
         outputs = hist.get("outputs") or {}
         order = want + [k for k in outputs if k not in want]
@@ -317,8 +348,28 @@ def run(workflow_path: str, out: str, *, video: str = "", image: str = "", promp
 
 
 # ---- the built-in jobs ----------------------------------------------------
+def _sharpen_up(fr, W: int, H: int):
+    """A generated frame, enlarged to the output size: Lanczos plus a light
+    unsharp mask, so edges (fingers, hair) do not go soft on the way up."""
+    import cv2
+    up = cv2.resize(fr, (W, H), interpolation=cv2.INTER_LANCZOS4)
+    blur = cv2.GaussianBlur(up, (0, 0), 1.2)
+    return cv2.addWeighted(up, 1.35, blur, -0.35, 0)
+
+
+def out_size(src_w: int, src_h: int, w: int, h: int, max_side: int = 1920) -> tuple[int, int]:
+    """The size to deliver: the source's, up to max_side, never below what was rendered."""
+    f = min(src_w / w if w else 1, src_h / h if h else 1, max_side / max(w, h, 1))
+    if f < 1.15:
+        return w, h
+    return int(round(w * f / 2)) * 2, int(round(h * f / 2)) * 2
+
+
 def run_recipe(kind: str, out: str, *, video: str, image: str = "", prompt: str = "", url: str = "",
-               quality: str = "auto", max_seconds: float = 0, progress=None, cancel=None) -> dict:
+               quality: str = "auto", max_seconds: float = 0, target_embedding=None, models_dir: str = "",
+               progress=None, cancel=None) -> dict:
+    """target_embedding (character only): the face identity of the person to
+    replace, from the studio's people scan; without it, the largest person."""
     srv = ensure_running(url, progress, cancel)
     base = srv["url"]
     info = ff.probe(video)
@@ -327,20 +378,37 @@ def run_recipe(kind: str, out: str, *, video: str, image: str = "", prompt: str 
     dur = info["duration"] if not max_seconds else min(info["duration"], max_seconds)
     total = max(1, int(round(dur * recipes.FPS)))
     w, h = recipes.size_for(info["width"], info["height"], srv["vram_gb"], quality)
-    try:
-        oi = json.loads(_get(base + "/object_info", 120))
-    except Exception as e:
-        raise ComfyError(f"לא הצלחתי לקרוא את רשימת הצמתים מ-ComfyUI: {e}")
+    W, H = out_size(info["width"], info["height"], w, h)
+
+    def object_info():
+        try:
+            return json.loads(_get(base + "/object_info", 120))
+        except Exception as e:
+            raise ComfyError(f"לא הצלחתי לקרוא את רשימת הצמתים מ-ComfyUI: {e}")
+    oi = object_info()
+    follow = kind == "character" and target_embedding is not None
+    notes = []
+    if follow and recipes.PICK_NODE not in oi:
+        if owns_server(srv):        # started before this version of the studio: start it again with our node
+            if progress:
+                progress(0.01, "מפעיל מחדש את ComfyUI עם הרכיב לבחירת דמות")
+            stop_bundled(wait=30)
+            srv = ensure_running(url, progress, cancel)
+            base = srv["url"]
+            oi = object_info()
+        if recipes.PICK_NODE not in oi:
+            follow = False
+            notes.append("ComfyUI הזה לא כולל את רכיב בחירת הדמות, ולכן הוחלפה הדמות הגדולה בכל פריים")
     missing = [c for c in ("WanAnimateToVideo", "VHS_LoadVideo", "PoseAndFaceDetection", "Sam2Segmentation")
                if kind == "character" and c not in oi]
     if missing:
         raise ComfyError("ב-ComfyUI חסרים תוספים: " + ", ".join(missing) + ". הריצו שוב את ההתקנה האוטומטית.")
     img_name = _upload(base, image) if image else ""
-    segs = recipes.segments(total)
+    segs = recipes.segments(total, recipes.seg_len(srv["vram_gb"], w, h))
     tmpdir = tempfile.mkdtemp(prefix="studio-seg-")
     tmp_video = out + ".frames.mp4"
-    wr = ff.Writer(tmp_video, w, h, recipes.FPS)
-    kept = 0
+    wr = ff.Writer(tmp_video, W, H, recipes.FPS)
+    kept = seen = 0
     t0 = time.time()
     try:
         for i, (start, n, skip) in enumerate(segs):
@@ -351,9 +419,18 @@ def run_recipe(kind: str, out: str, *, video: str, image: str = "", prompt: str 
                     f"fps={recipes.FPS},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},"
                     f"setsar=1,tpad=stop_mode=clone:stop=-1", "-frames:v", str(n),
                     "-c:v", "libx264", "-crf", "14", "-pix_fmt", "yuv420p", seg])
+            target = ""
+            if follow:
+                if progress:
+                    progress(min(0.97, i / len(segs)), f"קטע {i + 1} מתוך {len(segs)} · מאתר את הדמות שנבחרה")
+                from . import faceswap
+                pts = faceswap.face_points(models_dir, ff.read_frames(seg, w, h), target_embedding)
+                seen += sum(p is not None for p in pts)
+                target = json.dumps({"points": pts})
             try:
                 api = recipes.build(kind, oi, video=_upload(base, seg), image=img_name, prompt=prompt,
-                                    width=w, height=h, frames=n, low_memory=recipes.low_vram(srv["vram_gb"]))
+                                    width=w, height=h, frames=n, low_memory=recipes.low_vram(srv["vram_gb"]),
+                                    target=target)
             except wfconvert.ConvertError as e:
                 raise ComfyError(str(e))
             _reseed(api)
@@ -368,7 +445,7 @@ def run_recipe(kind: str, out: str, *, video: str, image: str = "", prompt: str 
                     continue
                 if kept >= total:
                     break
-                wr.write(fr)
+                wr.write(fr if (W, H) == (w, h) else _sharpen_up(fr, W, H))
                 kept += 1
         wr.close()
     except BaseException:
@@ -380,6 +457,11 @@ def run_recipe(kind: str, out: str, *, video: str, image: str = "", prompt: str 
         shutil.rmtree(tmpdir, ignore_errors=True)
     if kept == 0:
         raise ComfyError("ComfyUI לא החזיר פריימים")
+    if follow and seen == 0:
+        notes.append("הדמות שנבחרה לא זוהתה בקטע שעובד, ולכן הוחלפה הדמות הגדולה")
     ff.mux_audio(tmp_video, video, out)
-    return {"engine": recipes.RECIPES[kind]["title"], "device": srv["device"], "segments": len(segs),
-            "seconds": int(time.time() - t0), "fps": recipes.FPS}
+    res = {"engine": recipes.RECIPES[kind]["title"], "device": srv["device"], "segments": len(segs),
+           "seconds": int(time.time() - t0), "fps": recipes.FPS, "render": f"{w}x{h}"}
+    if notes:
+        res["note"] = "; ".join(notes)
+    return res

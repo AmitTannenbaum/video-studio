@@ -376,23 +376,35 @@ def find_people(models_dir: str, video: str, out_dir: str, samples: int = 0) -> 
 
 # ---- the whole video -----------------------------------------------------
 def swap_video(models_dir: str, video: str, refs: list[str], out: str, *, target="largest",
-               target_embedding=None, enhance: float = 0.0, occlusion: bool = True, boost: int = 0,
+               target_embedding=None, cast=None, enhance: float = 0.0, occlusion: bool = True, boost: int = 0,
                max_side: int = 1920, progress=None, cancel=None) -> dict:
-    """target: 'largest' | 'all' | 'person' (with target_embedding).
+    """target: 'largest' | 'all' | 'person' (with target_embedding) | 'cast'.
+    cast: [(embedding of a person in the video, [photos of who replaces them]), ...]:
+    several people swapped in one pass, each with their own new character.
     boost: 1/2/4 = 128/256/512 px swap; 0 = pick per face by its size."""
     eng = engine(models_dir)
-    imgs = [im for im in (cv2.imdecode(np.fromfile(p, np.uint8), cv2.IMREAD_COLOR) for p in refs) if im is not None]
-    ident = eng.identity(imgs)
+
+    def ident_of(paths):
+        imgs = [im for im in (cv2.imdecode(np.fromfile(p, np.uint8), cv2.IMREAD_COLOR) for p in paths) if im is not None]
+        return eng.identity(imgs)
+    if target == "person" and target_embedding is not None:
+        cast = [(target_embedding, refs)]
+    if cast:
+        target = "cast"
+        temb = np.stack([np.asarray(e, np.float32) for e, _ in cast])       # (people, 512)
+        idents = [ident_of(r) for _, r in cast]
+    else:
+        idents = [ident_of(refs)]
     info = ff.probe(video)
     if not info["has_video"]:
         raise RuntimeError("הקובץ שהועלה אינו סרטון קריא")
     w, h = ff.fit(info["width"], info["height"], max_side)
     fps = info["fps"]
     total = max(1, int(info["duration"] * fps))
-    temb = np.asarray(target_embedding, np.float32) if target_embedding is not None else None
     tmp = out + ".video.mp4"
     wr = ff.Writer(tmp, w, h, fps)
     tracks: list[dict] = []
+    others: list[dict] = []         # faces already checked and found to be nobody we replace
     prev_gray = None
     n = swapped = 0
     try:
@@ -403,17 +415,27 @@ def swap_video(models_dir: str, video: str, refs: list[str], out: str, *, target
             faces = eng.detect(frame)
             if target == "largest" and faces:
                 faces = [max(faces, key=lambda f: (f["bbox"][2] - f["bbox"][0]) * (f["bbox"][3] - f["bbox"][1]))]
-            elif target == "person" and temb is not None:
-                keep = []
+            elif target == "cast":
+                taken, still = {}, []
                 for f in faces:     # a face that continues a confirmed track needs no new check
                     t = max(tracks, key=lambda t: _iou(t["bbox"], f["bbox"]), default=None)
+                    x = max(others, key=lambda t: _iou(t["bbox"], f["bbox"]), default=None)
                     if t is not None and _iou(t["bbox"], f["bbox"]) > 0.5 and n - t.get("checked", -99) < 12:
-                        f["checked"] = t.get("checked", n)
-                        keep.append(f)
-                    elif float(eng.embed(frame, f["kps"]) @ temb) > 0.30:
-                        f["checked"] = n
-                        keep.append(f)
-                faces = keep
+                        f["checked"], f["who"], f["sim"] = t.get("checked", n), t["who"], t.get("sim", 1.0)
+                    elif x is not None and _iou(x["bbox"], f["bbox"]) > 0.5 and n - x["checked"] < 12:
+                        still.append({"bbox": f["bbox"], "checked": x["checked"]})
+                        continue
+                    else:
+                        sims = temb @ eng.embed(frame, f["kps"])
+                        j = int(np.argmax(sims))
+                        if float(sims[j]) <= 0.30:
+                            still.append({"bbox": f["bbox"], "checked": n})
+                            continue
+                        f["checked"], f["who"], f["sim"] = n, j, float(sims[j])
+                    o = taken.get(f["who"])         # one face per person in a frame: the surer one
+                    if o is None or f["sim"] > o["sim"]:
+                        taken[f["who"]] = f
+                faces, others = list(taken.values()), still
             gray = cv2.cvtColor(cv2.resize(frame, (w // 4, h // 4)), cv2.COLOR_BGR2GRAY)
             new_tracks = []
             for f in faces:
@@ -425,9 +447,10 @@ def swap_video(models_dir: str, video: str, refs: list[str], out: str, *, target
                     a = float(np.clip(move / 0.02, 0.35, 1.0))     # still face: smooth; fast move: follow
                     f["kps"] = a * f["kps"] + (1 - a) * t["kps"]
                 f["miss"] = 0
+                f.setdefault("who", 0)
                 new_tracks.append(f)
             for t in tracks:        # a face the detector lost for a frame or two: hold it
-                if t["miss"] < 2 and prev_gray is not None and target != "person":
+                if t["miss"] < 2 and prev_gray is not None and target != "cast":
                     x1, y1, x2, y2 = (np.clip(t["bbox"], 0, None) / 4).astype(int)
                     a, b = gray[y1:y2, x1:x2], prev_gray[y1:y2, x1:x2]
                     if a.size and float(cv2.absdiff(a, b).mean()) < 10:
@@ -436,7 +459,7 @@ def swap_video(models_dir: str, video: str, refs: list[str], out: str, *, target
             tracks, prev_gray = new_tracks, gray
             for f in tracks:
                 b = boost or auto_boost(f["kps"])
-                eng.swap_face(frame, f["kps"], ident, enhance=enhance, occlusion=occlusion, boost=b)
+                eng.swap_face(frame, f["kps"], idents[f["who"]], enhance=enhance, occlusion=occlusion, boost=b)
                 swapped += 1
             wr.write(frame)
             n += 1

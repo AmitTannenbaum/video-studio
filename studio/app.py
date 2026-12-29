@@ -283,6 +283,36 @@ def _finish(out: str, res: dict) -> dict:
     return dict(res or {}, width=info["width"], height=info["height"], duration=round(info["duration"], 2))
 
 
+def _cast_passes(cast, video, out, *, prompt, url, quality, max_seconds, draft, progress, cancel) -> dict:
+    """Full swap of several people: Wan replaces one person per pass, and each
+    pass works on the previous pass's result."""
+    cur, notes, res = video, [], {}
+    try:
+        for i, (person, refs) in enumerate(cast):
+            dest = out if i == len(cast) - 1 else f"{out[:-4]}.pass{i}.mp4"
+
+            def sub(p, msg, i=i):
+                if progress:
+                    progress((i + p) / len(cast), f"דמות {i + 1} מתוך {len(cast)} · {msg}")
+            res = comfy.run_recipe("character", dest, video=cur, image=refs[0], prompt=prompt, url=url,
+                                   quality=quality, max_seconds=max_seconds if i == 0 else 0, draft=draft,
+                                   target_embedding=person["embedding"], models_dir=MODELS,
+                                   progress=sub, cancel=cancel)
+            if res.get("note"):
+                notes.append(f"דמות {i + 1}: {res['note']}")
+            if cur != video:
+                os.remove(cur)
+            cur = dest
+    finally:
+        if cur not in (video, out) and os.path.exists(cur):
+            os.remove(cur)
+    res = dict(res, passes=len(cast))
+    res.pop("note", None)
+    if notes:
+        res["note"] = "; ".join(notes)
+    return res
+
+
 # ---- the character gallery ---------------------------------------------------
 def _gallery() -> list[dict]:
     out = []
@@ -509,7 +539,17 @@ def job_create():
     out = os.path.join(OUT, name)
 
     if kind == "swap":
-        refs = [p for p in (_path(t, IMAGE) for t in (o.get("images") or [])[:6]) if p]
+        people = _people.get(o.get("video")) or []
+        cast = []                               # several people, each with their own new character
+        if o.get("cast") is not None:
+            for c in (o.get("cast") or [])[:8]:
+                p = next((x for x in people if isinstance(c, dict) and x["id"] == c.get("person")), None)
+                r = [q for q in (_path(t, IMAGE) for t in (c.get("images") or [])[:6]) if q] if p else []
+                if p and r and all(p is not x for x, _ in cast):
+                    cast.append((p, r))
+            if not cast:
+                return _err("בחרו לפחות דמות אחת בסרטון ותנו לה דמות חדשה (מהגלריה או מתמונה)")
+        refs = cast[0][1] if cast else [p for p in (_path(t, IMAGE) for t in (o.get("images") or [])[:6]) if p]
         if not refs:
             return _err("העלו תמונה של הדמות החדשה")
         if not o.get("consent"):
@@ -518,14 +558,21 @@ def job_create():
         if isinstance(o.get("person"), int):
             chosen = next((p for p in _people.get(o.get("video")) or [] if p["id"] == o["person"]), None)
         if o.get("engine") == "wan":
-            temb = chosen["embedding"] if chosen and len(_people.get(o.get("video")) or []) > 1 else None
+            temb = chosen["embedding"] if chosen and len(people) > 1 else None
             flow = os.path.join(FLOWS, FLOW_KINDS["character"])
             prompt, url = (o.get("prompt") or "").strip(), _settings().get("comfy_url", "")
             quality, max_s = o.get("quality") or "auto", float(o.get("max_seconds") or 0)
             draft = bool(o.get("draft"))
             if draft:                           # quick draft: smallest picture, fewer steps
                 quality = "360"
-            if os.path.exists(flow):            # the user's own workflow wins
+            if len(cast) > 1:                   # one pass per person, each on the previous result
+                if not ("character" in comfy.installed_kinds() and comfy.bundle_ready()):
+                    return _err("החלפה של כמה דמויות דורשת את המנוע המלא המובנה. בלשונית 'מנוע והגדרות' לחצו 'התקן מנוע מלא'.")
+
+                def fn(progress, cancel):
+                    return _finish(out, _cast_passes(cast, video, out, prompt=prompt, url=url, quality=quality,
+                                                     max_seconds=max_s, draft=draft, progress=progress, cancel=cancel))
+            elif os.path.exists(flow):            # the user's own workflow wins
 
                 def fn(progress, cancel):
                     return _finish(out, comfy.run(flow, out, video=video, image=refs[0], prompt=prompt, url=url,
@@ -539,12 +586,15 @@ def job_create():
                                                          draft=draft, progress=progress, cancel=cancel))
             else:
                 return _err("המנוע המלא עוד לא הותקן. בלשונית 'מנוע והגדרות' לחצו 'התקן מנוע מלא'.")
-            title = "החלפת דמות מלאה (Wan)" + (" · טיוטה" if draft else "")
+            title = "החלפת דמות מלאה (Wan)" + (f" · {len(cast)} דמויות" if len(cast) > 1 else "") \
+                + (" · טיוטה" if draft else "")
         else:
             if faceswap.missing_models(MODELS):
                 return _err("מודלי הפנים עוד לא הותקנו. לחצו 'הורד את מודלי הפנים' בראש הלשונית")
             target, temb = o.get("target") or "largest", None
-            if target == "person":
+            if cast:
+                target = "cast"
+            elif target == "person":
                 if not chosen:
                     return _err("בחרו את הדמות להחלפה מתוך הרשימה (אם הרשימה נעלמה, העלו את הסרטון שוב)")
                 temb = chosen["embedding"]
@@ -557,10 +607,11 @@ def job_create():
 
             def fn(progress, cancel):
                 return _finish(out, faceswap.swap_video(
-                    MODELS, video, refs, out, target=target, target_embedding=temb, enhance=enhance,
+                    MODELS, video, refs, out, target=target, target_embedding=temb,
+                    cast=[(p["embedding"], r) for p, r in cast] or None, enhance=enhance,
                     occlusion=o.get("occlusion", True) is not False, max_side=side, boost=boost,
                     progress=progress, cancel=cancel))
-            title = "החלפת פנים"
+            title = "החלפת פנים" + (f" · {len(cast)} דמויות" if len(cast) > 1 else "")
 
     elif kind == "edit":
         opts = {k: o.get(k) for k in ("start", "end", "aspect", "fit", "speed", "mirror", "look", "audio",

@@ -1,6 +1,7 @@
 """Smoke tests: python tests/test_studio.py  (prints ALL PASS).
 Face tests run only when the models are installed (install.bat)."""
 import io
+import shutil
 import json
 import os
 import subprocess
@@ -366,6 +367,42 @@ check("gallery: mine can", c.delete("/api/characters/" + r["character"]["token"]
       and len(c.get("/api/characters").get_json()["characters"]) == 10)
 r = c.post("/api/jobs", json={"type": "swap", "video": up["token"], "images": [g[3]["token"]], "consent": True, "engine": "wan"})
 check("gallery character accepted as the new character", r.status_code == 400 and "התקן מנוע מלא" in r.get_json()["error"], r.get_json())
+
+# several people, each with their own new character
+r = c.post("/api/jobs", json={"type": "swap", "video": up["token"], "consent": True, "engine": "wan",
+                              "cast": [{"person": 5, "images": [g[0]["token"]]}]})
+check("cast: an unknown person is refused", r.status_code == 400 and "לפחות דמות אחת" in r.get_json()["error"], r.get_json())
+webapp._people[up["token"]] = [{"id": 0, "embedding": [1.0] + [0.0] * 511}, {"id": 1, "embedding": [0.0, 1.0] + [0.0] * 510}]
+cast2 = [{"person": 0, "images": [g[0]["token"]]}, {"person": 1, "images": [g[5]["token"]]}]
+r = c.post("/api/jobs", json={"type": "swap", "video": up["token"], "consent": True, "engine": "wan", "cast": cast2})
+check("cast with Wan needs the built-in engine", r.status_code == 400 and "המנוע המלא" in r.get_json()["error"], r.get_json())
+calls = []
+_real_rr = webapp.comfy.run_recipe
+
+
+def _fake_rr(kind, dest, *, video, image, target_embedding, max_seconds, progress=None, **kw):
+    calls.append((os.path.basename(video), os.path.basename(image), target_embedding[:2], max_seconds, os.path.basename(dest)))
+    progress(0.5, "x")
+    shutil.copy(video, dest)
+    return {"render": "640x368", "note": "n" if len(calls) == 1 else ""}
+
+
+webapp.comfy.run_recipe = _fake_rr
+try:
+    cout = os.path.join(TMP, "cast.mp4")
+    prog = []
+    res = webapp._cast_passes([(webapp._people[up["token"]][0], ["/a/char01.jpg"]), (webapp._people[up["token"]][1], ["/a/char06.jpg"])],
+                              VID, cout, prompt="", url="", quality="auto", max_seconds=3, draft=False,
+                              progress=lambda p, m: prog.append((round(p, 2), m)), cancel=None)
+finally:
+    webapp.comfy.run_recipe = _real_rr
+check("cast with Wan: one pass per person, the second on the first one's result",
+      [x[1] for x in calls] == ["char01.jpg", "char06.jpg"] and calls[0][0] == "in.mp4" and calls[1][0] == calls[0][4]
+      and calls[1][4] == "cast.mp4" and calls[0][2] == [1.0, 0.0] and calls[1][2] == [0.0, 1.0], calls)
+check("cast with Wan: only the first pass is cut short; temp file removed; progress over both",
+      calls[0][3] == 3 and calls[1][3] == 0 and not os.path.exists(cout[:-4] + ".pass0.mp4") and os.path.exists(cout)
+      and prog == [(0.25, "דמות 1 מתוך 2 · x"), (0.75, "דמות 2 מתוך 2 · x")] and res["passes"] == 2
+      and res["note"] == "דמות 1: n", (prog, res))
 
 # the timeline editor: projects, pictures for the timeline, export
 pid = c.post("/api/projects").get_json()["id"]

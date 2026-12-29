@@ -69,6 +69,12 @@ textarea{resize:vertical;min-height:70px}
 .gal button:hover i{display:block}
 .people img{width:74px;height:74px;border-radius:10px;display:block;object-fit:cover}
 .people span{font-size:12px;color:var(--mut)}
+.people button{position:relative}
+.people .cast{position:absolute;top:-6px;inset-inline-start:-6px;width:34px;height:34px;border-radius:50%;border:2px solid var(--acc);object-fit:cover;object-position:50% 25%;background:var(--panel)}
+.people .unset{position:absolute;top:-6px;inset-inline-start:-6px;width:34px;height:34px;border-radius:50%;border:2px dashed var(--line);background:var(--panel);color:var(--mut);font-size:18px;line-height:30px;text-align:center}
+.people .rm{position:absolute;top:-6px;inset-inline-end:-6px;width:20px;height:20px;border-radius:50%;background:#000c;color:#fff;font-size:13px;line-height:20px;text-align:center;font-style:normal}
+.people button.set{border-color:#7c5cff88}
+.people button.set.on{border-color:var(--acc)}
 .go{background:linear-gradient(135deg,var(--acc),#9a6bff);border:0;border-radius:12px;padding:12px 22px;font-weight:800;font-size:16px;color:#fff;cursor:pointer;margin-top:16px}
 .go:disabled{opacity:.5;cursor:wait}
 .btn{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:6px 11px;cursor:pointer;font-size:13px;text-decoration:none;color:var(--txt);display:inline-block}
@@ -134,6 +140,8 @@ input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);bo
 
   <h3>את מי להחליף?</h3>
   <div class="sub" id="people-msg">העלו סרטון, והסטודיו ימצא את הדמויות שמופיעות בו.</div>
+  <label class="chk hide" id="multi-row" style="margin-top:10px"><input type="checkbox" id="multi"><span><b>להחליף כמה דמויות</b>, כל אחת בדמות אחרת</span></label>
+  <div class="sub hide" id="multi-help" style="margin-top:6px">לוחצים על דמות בסרטון, ואז בוחרים לה דמות חדשה מהגלריה שלמעלה או מעלים תמונה. חוזרים על זה לכל דמות שרוצים להחליף. דמות בלי דמות חדשה נשארת כמו שהיא.</div>
   <div class="people" id="people"></div>
   <div id="face-opts">
     <h3>איכות</h3>
@@ -355,7 +363,7 @@ input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);bo
 
 <script>
 var $ = function (id) { return document.getElementById(id); };
-var S = { 'swap-video': null, 'swap-img': [], 'edit-video': null, 'edit-music': null, 'edit-img': null,
+var S = { multi: false, cast: {}, 'swap-video': null, 'swap-img': [], 'edit-video': null, 'edit-music': null, 'edit-img': null,
           'ad-video': null, 'ad-icon': null, 'ad-shots': [], 'ad-music': null, person: null, status: null };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function api(method, url, body) {
@@ -431,7 +439,11 @@ var GAL = [];
 function loadGallery() {
   return api('GET', '/api/characters').then(function (j) { GAL = j.characters; syncGallery(); }).catch(function () {});
 }
-function syncGallery() {
+function syncGallery(fromPick) {
+  if (S.multi && fromPick !== true && S.person != null && S.person !== 'all') {
+    if (S['swap-img'].length) S.cast[S.person] = S['swap-img'].slice(); else delete S.cast[S.person];
+    castBadges();
+  }
   var picked = (S['swap-img'] || []).map(function (f) { return f.token; });
   $('gal').innerHTML = GAL.map(function (c, i) {
     return '<button data-i="' + i + '" class="' + (picked.length === 1 && picked[0] === c.token ? 'on' : '') + '" title="' + esc(c.name) + '"><img src="' + esc(c.url) + '" alt="" loading="lazy"><span>' + esc(c.name) + '</span>'
@@ -482,15 +494,41 @@ function syncSwap() {
   $('eng-face').classList.toggle('on', !w); $('eng-wan').classList.toggle('on', w);
   $('face-opts').classList.toggle('hide', w); $('wan-opts').classList.toggle('hide', !w);
   var all = $('people').querySelector('[data-id=all]');
-  if (all) all.classList.toggle('hide', w);
+  if (all) all.classList.toggle('hide', w || S.multi);
   if (w && S.person === 'all') pickPerson(S.people && S.people.length ? 0 : null);
 }
 function pickPerson(id) {
   S.person = id;
+  if (S.multi && id !== 'all' && id != null) {     // the character box now edits this person's new character
+    S['swap-img'] = (S.cast[id] || []).slice(); DROPS['swap-img'](); syncGallery(true);
+  }
   $('people').querySelectorAll('button').forEach(function (x) { x.classList.toggle('on', x.dataset.id === String(id)); });
+  castBadges();
+}
+function castBadges() {
+  $('people').querySelectorAll('button[data-id]').forEach(function (b) {
+    b.querySelectorAll('.cast,.unset,.rm').forEach(function (x) { x.remove(); });
+    var c = S.multi && S.cast[b.dataset.id];
+    b.classList.toggle('set', !!(c && c.length));
+    if (!S.multi || b.dataset.id === 'all') return;
+    b.insertAdjacentHTML('afterbegin', c && c.length ? '<img class="cast" src="' + esc(c[0].url) + '" alt="" title="' + esc(c[0].name || '') + '"><i class="rm" title="לא להחליף">×</i>'
+      : '<div class="unset" title="עוד לא נבחרה דמות חדשה">?</div>');
+  });
+}
+function setMulti(on) {
+  S.multi = on; S.cast = {};
+  $('multi-help').classList.toggle('hide', !on);
+  var all = $('people').querySelector('[data-id=all]');
+  if (all) all.classList.toggle('hide', on || engine() === 'wan');
+  if (on) {
+    if (S.person === 'all' || S.person == null) S.person = S.people[0].id;
+    if (S['swap-img'].length) S.cast[S.person] = S['swap-img'].slice();
+    pickPerson(S.person);
+  } else castBadges();
 }
 function resetPeople() {
   S.person = null; S.people = null; $('people').innerHTML = '';
+  S.multi = false; S.cast = {}; $('multi').checked = false; $('multi-row').classList.add('hide'); $('multi-help').classList.add('hide');
   var v = S['swap-video'];
   if (!v) { $('people-msg').textContent = 'העלו סרטון, והסטודיו ימצא את הדמויות שמופיעות בו.'; return; }
   if (S.status && S.status.models_missing && S.status.models_missing.length) {
@@ -509,6 +547,7 @@ function resetPeople() {
       return '<button data-id="' + p.id + '"><img src="' + esc(p.thumb) + '" alt=""><b>' + (i === 0 ? 'הדמות הראשית' : 'דמות ' + (i + 1)) + '</b><span>'
         + p.count + ' הופעות</span></button>';
     }).join('') + (j.people.length > 1 ? '<button data-id="all"><div class="all"><bdi dir="ltr">+' + j.people.length + '</bdi></div><b>כולם</b><span>רק בהחלפת פנים</span></button>' : '');
+    $('multi-row').classList.toggle('hide', j.people.length < 2);
     pickPerson(j.people[0].id);
     syncSwap();
   }).catch(function (e) {
@@ -524,8 +563,14 @@ $('wan-q').addEventListener('change', function () {
   var g = S.status && S.status.hw && S.status.hw.gpu;
   $('wan-q-note').classList.toggle('hide', !(this.value === '480' && g && g.vram_gb > 0 && g.vram_gb < 7.5));
 });
+$('multi').addEventListener('change', function () { setMulti(this.checked); });
 $('people').addEventListener('click', function (e) {
   var b = e.target.closest('button'); if (!b) return;
+  if (e.target.classList.contains('rm')) {       // this person stays as they are
+    delete S.cast[b.dataset.id];
+    if (String(S.person) === b.dataset.id) { S['swap-img'] = []; DROPS['swap-img'](); syncGallery(true); }
+    castBadges(); return;
+  }
   pickPerson(b.dataset.id === 'all' ? 'all' : +b.dataset.id);
 });
 function submit(kind, body, btn) {
@@ -534,7 +579,10 @@ function submit(kind, body, btn) {
     .catch(function (e) { m.textContent = e.message; }).then(function () { btn.disabled = false; });
 }
 $('go-swap').addEventListener('click', function () {
-  submit('swap', { type: 'swap', video: S['swap-video'] && S['swap-video'].token, images: S['swap-img'].map(function (f) { return f.token; }),
+  var cast = S.multi ? Object.keys(S.cast).filter(function (k) { return S.cast[k].length; })
+    .map(function (k) { return { person: +k, images: S.cast[k].map(function (f) { return f.token; }) }; }) : undefined;
+  if (cast && !cast.length) { $('msg-swap').textContent = 'בחרו דמות בסרטון ותנו לה דמות חדשה מהגלריה או מתמונה'; return; }
+  submit('swap', { type: 'swap', video: S['swap-video'] && S['swap-video'].token, images: S['swap-img'].map(function (f) { return f.token; }), cast: cast,
     engine: engine(), target: target(), person: S.person, enhance: $('swap-enh').checked, occlusion: $('swap-occ').checked,
     max_side: +$('swap-side').value, boost: +$('swap-boost').value, prompt: $('swap-prompt').value, quality: $('wan-q').value, draft: $('wan-draft').checked, max_seconds: +$('wan-max').value || 0, consent: $('swap-consent').checked }, this);
 });

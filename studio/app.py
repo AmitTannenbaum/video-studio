@@ -547,6 +547,48 @@ def _resolve_project(pr: dict) -> dict:
     return out
 
 
+_tx = {}                     # transcripts being made: video token -> state
+_tx_lock = threading.Lock()
+
+
+@app.post("/api/transcribe")
+def transcribe():
+    """What is said in the video, as editable lines with times. Runs in the
+    background; poll GET /api/transcribe?video=..."""
+    tok = (request.get_json(silent=True) or {}).get("video")
+    video = _path(tok, VIDEO)
+    if not video:
+        return _err("העלו סרטון קודם")
+    if not captions.installed():
+        return _err("רכיב התמלול לא מותקן. הריצו שוב את install.bat")
+    if not ff.probe(video)["has_audio"]:
+        return _err("אין קול בסרטון הזה")
+    with _tx_lock:
+        st = _tx.get(tok)
+        if st and st["status"] in ("running", "done"):
+            return jsonify(st)
+        st = _tx[tok] = {"status": "running", "progress": 0.0, "message": "מתחיל", "cues": [], "error": ""}
+
+    def prog(p, m):
+        st.update(progress=round(float(p), 3), message=m)
+
+    def go():
+        try:
+            ws = captions.words(video, 0.0, 0.0, prog)
+            st.update(cues=[[round(a, 2), round(b, 2), t] for a, b, t in captions.cues(ws, max_chars=48, max_dur=5.0)],
+                      status="done", progress=1.0, message="")
+        except Exception as e:
+            st.update(status="error", error=str(e) or "התמלול נכשל")
+    threading.Thread(target=go, daemon=True).start()
+    return jsonify(st)
+
+
+@app.get("/api/transcribe")
+def transcribe_state():
+    st = _tx.get(request.args.get("video") or "")
+    return jsonify(st or {"status": "none"})
+
+
 @app.get("/api/voices")
 def voices_list():
     return jsonify(voices=voice.voices(), effects=voice.effects(), ready=voice.ready())
@@ -657,6 +699,12 @@ def job_create():
     elif kind == "edit":
         opts = {k: o.get(k) for k in ("start", "end", "aspect", "fit", "speed", "mirror", "look", "audio",
                                       "volume", "caption", "caption_pos", "quality", "stabilize", "subs")}
+        if isinstance(o.get("cues"), list):          # captions with the user's own text
+            try:
+                opts["cues"] = [[float(c[0]), float(c[1]), str(c[2])[:300]] for c in o["cues"][:2000]]
+            except (TypeError, ValueError, IndexError):
+                return _err("הכתוביות שנשלחו לא תקינות")
+            opts["subs"] = True
         opts["music"] = _path(o.get("music"), AUDIO + VIDEO)
         prompt = (o.get("prompt") or "").strip()
         if o.get("engine") == "ai":

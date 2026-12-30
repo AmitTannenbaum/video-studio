@@ -79,9 +79,14 @@ def edit_video(src: str, out: str, o: dict, progress=None, cancel=None) -> dict:
     if o.get("subs"):
         if not info["has_audio"]:
             raise RuntimeError("אין בסרטון פס קול, אז אין ממה לייצר כתוביות")
-        ws = captions.words(src, start, end - start, progress, cancel)
-        cues = captions.retime(captions.cues(ws), speed, out_dur)
-        p0 = 0.5
+        if o.get("cues"):                       # the user's own (edited) text, times in the source
+            mine = [[float(c[0]) - start, float(c[1]) - start, str(c[2]).strip()] for c in o["cues"]
+                    if str(c[2]).strip() and float(c[1]) > start and float(c[0]) < end]
+            cues = captions.retime([[max(0.0, a), b, t] for a, b, t in mine], speed, out_dur)
+        else:
+            ws = captions.words(src, start, end - start, progress, cancel)
+            cues = captions.retime(captions.cues(ws), speed, out_dur)
+            p0 = 0.5
     caption = (o.get("caption") or "").strip()
     caption_pos = o.get("caption_pos")
     if cues and caption_pos not in ("top", "middle"):

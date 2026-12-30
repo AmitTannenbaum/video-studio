@@ -99,12 +99,16 @@ def _load():
         return _model
 
 
-def audio(path: str, start: float = 0.0, dur: float = 0.0) -> np.ndarray:
-    """16 kHz mono float samples through the bundled ffmpeg."""
+def audio(path: str, start: float = 0.0, dur: float = 0.0, level: bool = False) -> np.ndarray:
+    """16 kHz mono float samples through the bundled ffmpeg. `level`: even out
+    the volume (quiet speech far from the mic is otherwise skipped as silence)."""
     cmd = [ff.exe(), "-v", "error", "-nostdin", "-ss", f"{max(0.0, start):.3f}"]
     if dur > 0:
         cmd += ["-t", f"{dur:.3f}"]
-    cmd += ["-i", path, "-vn", "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"]
+    cmd += ["-i", path, "-vn", "-ac", "1"]
+    if level:
+        cmd += ["-af", "dynaudnorm=f=200:g=11:p=0.9:m=100"]
+    cmd += ["-ar", str(SR), "-f", "f32le", "-"]
     r = subprocess.run(cmd, capture_output=True, creationflags=_NOWIN)
     if r.returncode != 0:
         raise CaptionError("לא הצלחתי לקרוא את הקול מהסרטון")
@@ -113,7 +117,7 @@ def audio(path: str, start: float = 0.0, dur: float = 0.0) -> np.ndarray:
 
 def _key(path: str, start: float, dur: float) -> str:
     st = os.stat(path)
-    raw = f"{os.path.abspath(path)}|{st.st_size}|{int(st.st_mtime)}|{start:.2f}|{dur:.2f}|{REV}"
+    raw = f"{os.path.abspath(path)}|{st.st_size}|{int(st.st_mtime)}|{start:.2f}|{dur:.2f}|{REV}|lv2"
     return hashlib.sha1(raw.encode()).hexdigest()[:20]
 
 
@@ -128,7 +132,7 @@ def words(path: str, start: float = 0.0, dur: float = 0.0, progress=None, cancel
         except (OSError, ValueError):
             pass
     ensure(progress)
-    a = audio(path, start, dur)
+    a = audio(path, start, dur, level=True)
     total = len(a) / SR
     if total < 0.3:
         return []
@@ -143,7 +147,10 @@ def words(path: str, start: float = 0.0, dur: float = 0.0, progress=None, cancel
             raise ff.Cancelled()
         for w in s.words or []:
             t = w.word.strip()
-            if t:
+            if t and out and t[0] in "'׳-־\"״" and not w.word.startswith(" "):
+                out[-1][2] += t                   # צ + 'ילי -> צ'ילי, הצפון + -מזרחי -> הצפון-מזרחי
+                out[-1][1] = round(float(w.end), 3)
+            elif t:
                 out.append([round(float(w.start), 3), round(float(w.end), 3), t])
         if progress and total:
             progress(0.3 + 0.2 * min(1.0, s.end / total), f"מתמלל את הדיבור: {int(100 * min(1.0, s.end / total))}%")

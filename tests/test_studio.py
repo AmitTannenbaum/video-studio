@@ -89,6 +89,12 @@ try:
     out = os.path.join(TMP, "ad_subs.mp4")
     r = ad.build_ad(VID, out, {"aspect": "9:16", "duration": 8, "app_name": "TestApp", "subs": True})
     check("ad with captions", r.get("captions") == 2 and ff.probe(out)["has_video"], r)
+    own = os.path.join(TMP, "own_subs.mp4")
+    r = edit.edit_video(VID, own, {"cues": [[0.2, 1.4, "הטקסט שלי"], [2.0, 3.0, "  "], [5.0, 6.0, "אחרי הסוף"]],
+                                   "subs": True, "aspect": "16:9", "quality": 360, "start": 0.5})
+    srt = open(own[:-4] + ".srt", encoding="utf-8").read()
+    check("edit with your own text: only your lines, empty ones dropped, times follow the cut",
+          r.get("captions") == 1 and "הטקסט שלי" in srt and "00:00:00,000 --> 00:00:00,900" in srt, (r, srt))
 finally:
     captions.words = real_words
 speech = os.environ.get("STUDIO_TEST_SPEECH")      # a Hebrew speech file, to test the real model

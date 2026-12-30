@@ -62,6 +62,13 @@ textarea{resize:vertical;min-height:70px}
 .people button.on{border-color:var(--acc);box-shadow:0 0 0 3px rgba(168,85,247,.25)}
 .people button b{display:block;font-size:13px;margin-top:4px}
 .people .all{display:flex;flex-direction:column;align-items:center;justify-content:center;height:74px;border-radius:10px;background:var(--panel);font-size:26px;color:var(--mut)}
+.tx-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.tx-list{max-height:460px;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:6px;background:var(--panel2)}
+.tx-row{display:flex;gap:8px;align-items:flex-start;padding:4px}
+.tx-row button{flex:none;font:inherit;font-size:12px;direction:ltr;padding:7px 8px;border-radius:8px;border:1px solid var(--line);background:none;color:var(--mut);cursor:pointer;min-width:62px}
+.tx-row button:hover,.tx-row.on button{border-color:var(--acc);color:var(--txt)}
+.tx-row textarea{flex:1;min-height:0;height:auto;resize:vertical;padding:7px 10px;font-size:15px;line-height:1.5}
+.tx-row.ed textarea{border-color:var(--warn)}
 .vlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:12px}
 .vlist button{display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:inherit;cursor:pointer;text-align:right;font:inherit;font-size:14px}
 .vlist button.on{border-color:var(--acc);background:rgba(168,85,247,.18)}
@@ -132,6 +139,7 @@ input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);bo
   <button data-tab="studio">עורך וידאו</button>
   <button data-tab="edit">עריכה מהירה</button>
   <button data-tab="voice">שינוי קול</button>
+  <button data-tab="text">טקסט ותמלול</button>
   <button data-tab="ad">פרסומת לאפליקציה</button>
   <button data-tab="engine">מנוע והגדרות</button>
 </nav>
@@ -273,6 +281,28 @@ input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);bo
   <div class="note hide" id="v-dl-note">בפעם הראשונה יורד מודל הקולות (כ-130MB, פעם אחת). דקה של דיבור לוקחת בערך 15-30 שניות. הכי טוב עם דיבור נקי בלי מוזיקה ברקע.</div>
   <button class="go" id="go-voice">שנה את הקול</button>
   <div class="msg" id="msg-voice"></div>
+</section>
+
+<!-- ================= transcript ================= -->
+<section class="tab" id="tab-text">
+  <h2>הטקסט שנאמר בסרטון</h2>
+  <p class="sub">התוכנה כותבת את מה שנאמר, עם זמנים. אפשר לתקן ולשנות כל שורה, ולהוציא סרטון עם כתוביות או קובץ כתוביות.</p>
+  <label>הסרטון</label><div class="drop" id="d-text-video"></div>
+  <button class="go" id="go-tx">תמלל את הסרטון</button>
+  <div class="msg" id="msg-tx"></div>
+  <div id="tx-prog" class="hide" style="margin-top:12px"><div class="prog"><i id="tx-bar" style="width:0"></i></div><div class="s mut" id="tx-msg"></div></div>
+  <div id="tx-box" class="hide">
+    <div class="tx-head"><h3>מה נאמר (לחצו על זמן כדי לשמוע, וערכו את הטקסט ישירות)</h3>
+      <span class="mut" id="tx-count"></span></div>
+    <div id="tx-list" class="tx-list"></div>
+    <div class="acts" style="margin-top:12px">
+      <button class="btn" id="tx-copy">העתק את כל הטקסט</button>
+      <button class="btn" id="tx-srt">הורד קובץ כתוביות (SRT)</button>
+      <button class="btn" id="tx-reset">חזרה לטקסט המקורי</button>
+    </div>
+    <button class="go" id="go-text">צור סרטון עם הכתוביות האלה</button>
+    <div class="msg" id="msg-text"></div>
+  </div>
 </section>
 
 <!-- ================= ad ================= -->
@@ -476,6 +506,7 @@ makeDrop('edit-music', { kind: 'audio', accept: AUD, title: 'העלו מוזיק
 makeDrop('edit-img', { kind: 'image', accept: IMG, title: 'העלו תמונה' });
 makeDrop('voice-video', { kind: 'video', accept: VID, title: 'העלו סרטון' });
 makeDrop('voice-sample', { kind: 'audio', accept: AUD + ',' + VID, title: 'העלו קובץ קול', hint: 'הקלטה או סרטון של האדם שאת הקול שלו רוצים' });
+makeDrop('text-video', { kind: 'video', accept: VID, title: 'העלו סרטון', change: function () { TX = null; $('tx-box').classList.add('hide'); } });
 makeDrop('ad-video', { kind: 'video', accept: VID, title: 'העלו סרטון' });
 makeDrop('ad-icon', { kind: 'image', accept: IMG, title: 'העלו אייקון', hint: 'ריבועי, 512 פיקסלים ומעלה' });
 makeDrop('ad-shots', { kind: 'image', accept: IMG, multi: true, max: 5, tall: true, title: 'העלו צילומי מסך', hint: 'צילומים לאורך, ישר מהטלפון' });
@@ -721,6 +752,73 @@ $('go-voice').addEventListener('click', function () {
     pitch: +$('v-pitch').value, match_pitch: $('v-match').checked }, this);
 });
 loadVoices();
+
+/* ---------- transcript ---------- */
+var TX = null, TX0 = null;
+function fmtT(t) { var m = Math.floor(t / 60), s = (t - m * 60).toFixed(1); return m + ':' + (s < 10 ? '0' : '') + s; }
+function txVideo() { return document.querySelector('#d-text-video video'); }
+function renderTx() {
+  $('tx-box').classList.remove('hide');
+  $('tx-count').textContent = TX.length + ' שורות';
+  $('tx-list').innerHTML = TX.length ? TX.map(function (c, i) {
+    return '<div class="tx-row' + (c[2] !== TX0[i][2] ? ' ed' : '') + '" data-i="' + i + '"><button data-seek="' + i + '">' + fmtT(c[0]) + '</button>'
+      + '<textarea rows="1" dir="auto" data-i="' + i + '">' + esc(c[2]) + '</textarea></div>';
+  }).join('') : '<div class="empty">לא נמצא דיבור בסרטון.</div>';
+  $('tx-list').querySelectorAll('textarea').forEach(function (t) { t.style.height = (t.scrollHeight + 2) + 'px'; });
+}
+$('tx-list').addEventListener('input', function (e) {
+  var i = e.target.dataset.i; if (i == null) return;
+  TX[i][2] = e.target.value;
+  e.target.closest('.tx-row').classList.toggle('ed', TX[i][2] !== TX0[i][2]);
+  e.target.style.height = 'auto'; e.target.style.height = (e.target.scrollHeight + 2) + 'px';
+});
+$('tx-list').addEventListener('click', function (e) {
+  var i = e.target.dataset.seek, v = txVideo(); if (i == null || !v) return;
+  v.currentTime = TX[i][0]; v.muted = false; v.play().catch(function () {});
+});
+setInterval(function () {                      // highlight the line being said
+  var v = txVideo(); if (!TX || !v || v.paused) return;
+  var t = v.currentTime;
+  $('tx-list').querySelectorAll('.tx-row').forEach(function (r) { var c = TX[r.dataset.i]; r.classList.toggle('on', t >= c[0] && t < c[1]); });
+}, 250);
+function pollTx(tok) {
+  api('GET', '/api/transcribe?video=' + encodeURIComponent(tok)).then(function (st) {
+    if (!S['text-video'] || S['text-video'].token !== tok) return;
+    if (st.status === 'running') {
+      $('tx-prog').classList.remove('hide'); $('tx-bar').style.width = Math.round((st.progress || 0) * 100) + '%'; $('tx-msg').textContent = st.message || '';
+      setTimeout(function () { pollTx(tok); }, 1000); return;
+    }
+    $('tx-prog').classList.add('hide'); $('go-tx').disabled = false;
+    if (st.status === 'error') { $('msg-tx').textContent = st.error; return; }
+    if (st.status === 'done') { TX0 = st.cues; TX = st.cues.map(function (c) { return c.slice(); }); renderTx(); }
+  }).catch(function (e) { $('go-tx').disabled = false; $('tx-prog').classList.add('hide'); $('msg-tx').textContent = e.message; });
+}
+$('go-tx').addEventListener('click', function () {
+  var v = S['text-video']; $('msg-tx').textContent = '';
+  if (!v) { $('msg-tx').textContent = 'העלו סרטון קודם'; return; }
+  this.disabled = true; $('tx-prog').classList.remove('hide'); $('tx-msg').textContent = 'מתחיל...';
+  api('POST', '/api/transcribe', { video: v.token }).then(function () { pollTx(v.token); })
+    .catch(function (e) { $('go-tx').disabled = false; $('tx-prog').classList.add('hide'); $('msg-tx').textContent = e.message; });
+});
+function txSrt() {
+  function ts(x) { var ms = Math.round(x * 1000), p = function (n, k) { return ('000' + n).slice(-k); };
+    return p(Math.floor(ms / 3600000), 2) + ':' + p(Math.floor(ms / 60000) % 60, 2) + ':' + p(Math.floor(ms / 1000) % 60, 2) + ',' + p(ms % 1000, 3); }
+  return TX.filter(function (c) { return c[2].trim(); }).map(function (c, i) { return (i + 1) + '\n' + ts(c[0]) + ' --> ' + ts(c[1]) + '\n' + c[2].trim() + '\n'; }).join('\n');
+}
+$('tx-copy').addEventListener('click', function () {
+  var t = TX.map(function (c) { return c[2].trim(); }).filter(Boolean).join('\n'), b = this;
+  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function () { b.textContent = 'הועתק'; setTimeout(function () { b.textContent = 'העתק את כל הטקסט'; }, 1500); })
+    .catch(function () { prompt('העתיקו את הטקסט:', t); });
+});
+$('tx-srt').addEventListener('click', function () {
+  var a = document.createElement('a'), name = ((S['text-video'] && S['text-video'].name) || 'video').replace(/\.[^.]+$/, '');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + txSrt()], { type: 'text/plain;charset=utf-8' })); a.download = name + '.srt'; a.click();
+});
+$('tx-reset').addEventListener('click', function () { if (confirm('לבטל את כל השינויים בטקסט?')) { TX = TX0.map(function (c) { return c.slice(); }); renderTx(); } });
+$('go-text').addEventListener('click', function () {
+  submit('text', { type: 'edit', video: S['text-video'] && S['text-video'].token, engine: 'classic', aspect: 'orig', audio: 'keep', volume: 1,
+    speed: 1, quality: 1080, cues: TX.filter(function (c) { return c[2].trim(); }) }, this);
+});
 
 /* ---------- ad ---------- */
 $('a-preset').addEventListener('change', function () {

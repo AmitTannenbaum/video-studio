@@ -15,7 +15,7 @@ from flask import Flask, abort, jsonify, request, send_from_directory
 
 import atexit
 
-from . import __version__, ad, captions, comfy, edit, faceswap, ff, hw, setup_comfy, setup_models, timeline
+from . import __version__, ad, captions, comfy, edit, faceswap, ff, hw, setup_comfy, setup_models, timeline, voice
 from .jobs import Jobs
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -109,8 +109,11 @@ def fonts(name: str):
 
 @app.get("/media/<kind>/<name>")
 def media(kind: str, name: str):
-    if kind not in ("u", "o", "p", "c"):
+    if kind not in ("u", "o", "p", "c", "v"):
         abort(404)
+    if kind == "v":                              # voice previews
+        return send_from_directory(os.path.join(os.path.dirname(voice.VOICES), "voices"), os.path.basename(name),
+                                   max_age=3600)
     if kind == "c":
         p = _char_path(name)
         return send_from_directory(os.path.dirname(p), os.path.basename(p), max_age=3600)
@@ -147,6 +150,7 @@ def status():
                                    if m not in faceswap.missing_models(MODELS)],
                    workflows={k: _flow_state(k) for k in FLOW_KINDS},
                    captions={"installed": captions.installed(), "ready": captions.ready()},
+                   voice={"ready": voice.ready()},
                    version=__version__)
 
 
@@ -515,6 +519,11 @@ def _resolve_project(pr: dict) -> dict:
     return out
 
 
+@app.get("/api/voices")
+def voices_list():
+    return jsonify(voices=voice.voices(), effects=voice.effects(), ready=voice.ready())
+
+
 @app.post("/api/jobs")
 def job_create():
     o = request.get_json(silent=True) or {}
@@ -535,7 +544,7 @@ def job_create():
     video = _path(o.get("video"), VIDEO)
     if not video:
         return _err("העלו סרטון קודם")
-    name = _out_name(kind if kind in ("swap", "edit", "ad") else "x")
+    name = _out_name(kind if kind in ("swap", "edit", "ad", "voice") else "x")
     if o.get("subs") and kind in ("edit", "ad") and o.get("engine") != "ai" and not captions.installed():
         return _err("רכיב הכתוביות האוטומטיות לא מותקן. הריצו שוב את install.bat")
     out = os.path.join(OUT, name)
@@ -669,6 +678,31 @@ def job_create():
             label = f" ({names[st]})" if len(styles) > 1 else ""
             made.append(jobs.add("ad", "פרסומת: " + opts["app_name"].strip()[:40] + label, fn, name))
         return jsonify(_public(made[0]))
+    elif kind == "voice":
+        vid, fx = str(o.get("voice") or ""), str(o.get("effect") or "")
+        sample = _path(o.get("sample"), AUDIO + VIDEO) if o.get("sample") else None
+        if o.get("sample") and not sample:
+            return _err("קובץ הקול לחיקוי לא נמצא. העלו אותו שוב.")
+        if vid and vid not in {v["id"] for v in voice.voices()}:
+            return _err("הקול שנבחר לא קיים")
+        if fx and fx not in voice.EFFECTS:
+            return _err("האפקט שנבחר לא קיים")
+        try:
+            pitch = max(-12.0, min(12.0, float(o.get("pitch") or 0)))
+        except (TypeError, ValueError):
+            pitch = 0.0
+        if not (vid or sample or fx or pitch):
+            return _err("בחרו קול, אפקט או קובץ קול לחיקוי")
+        if not ff.probe(video)["has_audio"]:
+            return _err("אין קול בסרטון הזה")
+        match = o.get("match_pitch", True) is not False
+
+        def fn(progress, cancel):
+            return _finish(out, voice.change(video, out, voice=vid, effect=fx, sample=sample or "", pitch=pitch,
+                                             match_pitch=match, progress=progress))
+        names = {v["id"]: v["name"] for v in voice.voices()}
+        label = names.get(vid) or ("קול מקובץ" if sample else "") or voice.EFFECTS.get(fx, ("",))[0] or "שינוי גובה"
+        title = "שינוי קול: " + label
     else:
         return _err("סוג משימה לא מוכר")
 

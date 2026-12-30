@@ -60,6 +60,12 @@ textarea{resize:vertical;min-height:70px}
 .people button.on{border-color:var(--acc);box-shadow:0 0 0 3px rgba(168,85,247,.25)}
 .people button b{display:block;font-size:13px;margin-top:4px}
 .people .all{display:flex;flex-direction:column;align-items:center;justify-content:center;height:74px;border-radius:10px;background:var(--panel);font-size:26px;color:var(--mut)}
+.vlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:12px}
+.vlist button{display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:inherit;cursor:pointer;text-align:right;font:inherit;font-size:14px}
+.vlist button.on{border-color:var(--acc);background:rgba(168,85,247,.18)}
+.vlist button i{font-style:normal;flex:none;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:rgba(255,255,255,.08);font-size:11px}
+.vlist button i:hover{background:var(--acc)}
+.vlist button span{flex:1}
 .gal-f{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:2px 0 10px}
 .gal-f span{padding:4px 11px;border-radius:999px;border:1px solid var(--line);background:var(--panel2);font-size:13px;cursor:pointer;user-select:none}
 .gal-f span.on{border-color:var(--acc);background:rgba(168,85,247,.18)}
@@ -118,6 +124,7 @@ input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);bo
   <button data-tab="swap" class="on">החלפת דמות</button>
   <button data-tab="studio">עורך וידאו</button>
   <button data-tab="edit">עריכה מהירה</button>
+  <button data-tab="voice">שינוי קול</button>
   <button data-tab="ad">פרסומת לאפליקציה</button>
   <button data-tab="engine">מנוע והגדרות</button>
 </nav>
@@ -233,6 +240,32 @@ input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);bo
   </div>
   <button class="go" id="go-edit">צור סרטון ערוך</button>
   <div class="msg" id="msg-edit"></div>
+</section>
+
+<!-- ================= voice ================= -->
+<section class="tab" id="tab-voice">
+  <h2>שינוי קול</h2>
+  <p class="sub">הדיבור בסרטון יוצא בקול אחר: אותן מילים, אותו קצב ואותה אינטונציה. הכול רץ על המחשב שלכם.</p>
+  <label>הסרטון</label><div class="drop" id="d-voice-video"></div>
+  <div class="seg" style="margin-top:14px" id="voice-mode">
+    <label><input type="radio" name="vmode" value="voice" checked><span>קול מוכן</span></label>
+    <label><input type="radio" name="vmode" value="sample"><span>חיקוי קול מקובץ</span></label>
+    <label><input type="radio" name="vmode" value="effect"><span>אפקט</span></label>
+  </div>
+  <div id="v-voices" class="vlist"></div>
+  <div id="v-sample-box" class="hide">
+    <label>קובץ עם הקול שרוצים (הקלטה או סרטון, לפחות 10 שניות של דיבור ברור)</label>
+    <div class="drop" id="d-voice-sample" style="min-height:70px"></div>
+  </div>
+  <div id="v-effects" class="vlist hide"></div>
+  <h3>כוונון</h3>
+  <div class="grid">
+    <div><label>גובה הקול (חצאי טונים)</label><input type="range" id="v-pitch" min="-12" max="12" step="1" value="0"><small id="v-pitch-l">ללא שינוי</small></div>
+    <div style="align-self:end"><label class="chk"><input type="checkbox" id="v-match" checked><span>להתאים את גובה הקול לקול החדש (גבר לאישה וההפך)</span></label></div>
+  </div>
+  <div class="note hide" id="v-dl-note">בפעם הראשונה יורד מודל הקולות (כ-130MB, פעם אחת). דקה של דיבור לוקחת בערך 15-30 שניות. הכי טוב עם דיבור נקי בלי מוזיקה ברקע.</div>
+  <button class="go" id="go-voice">שנה את הקול</button>
+  <div class="msg" id="msg-voice"></div>
 </section>
 
 <!-- ================= ad ================= -->
@@ -434,6 +467,8 @@ makeDrop('swap-img', { kind: 'image', accept: IMG, multi: true, max: 4, title: '
 makeDrop('edit-video', { kind: 'video', accept: VID, title: 'העלו סרטון' });
 makeDrop('edit-music', { kind: 'audio', accept: AUD, title: 'העלו מוזיקה' });
 makeDrop('edit-img', { kind: 'image', accept: IMG, title: 'העלו תמונה' });
+makeDrop('voice-video', { kind: 'video', accept: VID, title: 'העלו סרטון' });
+makeDrop('voice-sample', { kind: 'audio', accept: AUD + ',' + VID, title: 'העלו קובץ קול', hint: 'הקלטה או סרטון של האדם שאת הקול שלו רוצים' });
 makeDrop('ad-video', { kind: 'video', accept: VID, title: 'העלו סרטון' });
 makeDrop('ad-icon', { kind: 'image', accept: IMG, title: 'העלו אייקון', hint: 'ריבועי, 512 פיקסלים ומעלה' });
 makeDrop('ad-shots', { kind: 'image', accept: IMG, multi: true, max: 5, tall: true, title: 'העלו צילומי מסך', hint: 'צילומים לאורך, ישר מהטלפון' });
@@ -628,6 +663,58 @@ $('go-edit').addEventListener('click', function () {
     music: S['edit-music'] && S['edit-music'].token }, this);
 });
 
+/* ---------- voice ---------- */
+var VOX = { voices: [], effects: [], ready: false }, VSEL = { voice: '', effect: '' }, vAudio = null;
+function vmode() { return document.querySelector('input[name=vmode]:checked').value; }
+function renderVoices() {
+  var g = { m: 'גבר', f: 'אישה', c: 'ילד' };
+  $('v-voices').innerHTML = VOX.voices.map(function (v) {
+    return '<button data-v="' + esc(v.id) + '" class="' + (VSEL.voice === v.id ? 'on' : '') + '"><span>' + esc(v.name) + '</span>'
+      + '<i data-play="' + esc(v.id) + '" title="האזנה">&#9654;</i></button>';
+  }).join('');
+  $('v-effects').innerHTML = VOX.effects.map(function (e) {
+    return '<button data-e="' + esc(e.id) + '" class="' + (VSEL.effect === e.id ? 'on' : '') + '"><span>' + esc(e.name) + '</span></button>';
+  }).join('');
+  syncVoice();
+}
+function syncVoice() {
+  var m = vmode();
+  $('v-voices').classList.toggle('hide', m !== 'voice'); $('v-effects').classList.toggle('hide', m !== 'effect');
+  $('v-sample-box').classList.toggle('hide', m !== 'sample');
+  $('v-match').closest('div').classList.toggle('hide', m === 'effect');
+  $('v-dl-note').classList.toggle('hide', m === 'effect' || VOX.ready);
+  var p = +$('v-pitch').value; $('v-pitch-l').textContent = p ? (p > 0 ? '+' : '') + p + ' חצאי טונים' : 'ללא שינוי';
+}
+function loadVoices() { return api('GET', '/api/voices').then(function (j) { VOX = j; renderVoices(); }).catch(function () {}); }
+document.querySelectorAll('input[name=vmode]').forEach(function (i) { i.addEventListener('change', function () { $('msg-voice').textContent = ''; syncVoice(); }); });
+$('v-pitch').addEventListener('input', syncVoice);
+$('v-voices').addEventListener('click', function (e) {
+  var play = e.target.dataset.play;
+  if (play) {
+    e.stopPropagation();
+    if (vAudio) vAudio.pause();
+    vAudio = new Audio('/media/v/' + encodeURIComponent(play) + '.mp3'); vAudio.play().catch(function () {});
+    return;
+  }
+  var b = e.target.closest('button'); if (!b) return;
+  VSEL.voice = VSEL.voice === b.dataset.v ? '' : b.dataset.v; renderVoices();
+});
+$('v-effects').addEventListener('click', function (e) {
+  var b = e.target.closest('button'); if (!b) return;
+  VSEL.effect = VSEL.effect === b.dataset.e ? '' : b.dataset.e; renderVoices();
+});
+$('go-voice').addEventListener('click', function () {
+  var m = vmode();
+  if (m === 'voice' && !VSEL.voice && !+$('v-pitch').value) { $('msg-voice').textContent = 'בחרו קול מהרשימה'; return; }
+  if (m === 'sample' && !S['voice-sample']) { $('msg-voice').textContent = 'העלו קובץ עם הקול שרוצים'; return; }
+  if (m === 'effect' && !VSEL.effect && !+$('v-pitch').value) { $('msg-voice').textContent = 'בחרו אפקט'; return; }
+  submit('voice', { type: 'voice', video: S['voice-video'] && S['voice-video'].token,
+    voice: m === 'voice' ? VSEL.voice : '', effect: m === 'effect' ? VSEL.effect : '',
+    sample: m === 'sample' && S['voice-sample'] ? S['voice-sample'].token : '',
+    pitch: +$('v-pitch').value, match_pitch: $('v-match').checked }, this);
+});
+loadVoices();
+
 /* ---------- ad ---------- */
 $('a-preset').addEventListener('change', function () {
   if (!this.value) return;
@@ -645,7 +732,7 @@ $('go-ad').addEventListener('click', function () {
 
 /* ---------- results ---------- */
 var JOBS = [], jobSig = '';
-var KIND = { swap: 'החלפת דמות', edit: 'עריכה', ad: 'פרסומת' };
+var KIND = { swap: 'החלפת דמות', edit: 'עריכה', ad: 'פרסומת', voice: 'שינוי קול' };
 function fmtTime(s) { s = Math.round(s || 0); return s >= 60 ? Math.floor(s / 60) + ' דק\' ' + (s % 60) + ' שנ\'' : s + ' שנ\''; }
 function renderJobs() {
   var sig = JOBS.map(function (j) { return j.id + j.status; }).join('|');
@@ -672,6 +759,7 @@ function renderJobs() {
         + '<button class="btn" data-act="to-studio">לעורך</button>'
         + '<button class="btn" data-act="to-edit">עריכה מהירה</button>'
         + (j.kind !== 'swap' ? '<button class="btn" data-act="to-swap">החלף דמות</button>' : '')
+        + (j.kind !== 'voice' ? '<button class="btn" data-act="to-voice">שנה קול</button>' : '')
         + '<button class="btn red" data-act="del">מחק</button></div>';
     } else h += '<div class="s ' + (j.status === 'error' ? 'err' : '') + '">' + esc(j.status === 'error' ? j.error : j.message) + '</div><div class="acts" style="margin-top:8px"><button class="btn red" data-act="del">מחק</button></div>';
     return h + '</div>';

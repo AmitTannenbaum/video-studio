@@ -31,6 +31,21 @@ def even(n) -> int:
     return max(2, n - (n % 2))
 
 
+_filters = {}
+
+
+def has_filter(name: str) -> bool:
+    """Whether the bundled ffmpeg was built with this filter (e.g. rubberband)."""
+    if name not in _filters:
+        try:
+            r = subprocess.run([exe(), "-hide_banner", "-h", "filter=" + name], capture_output=True,
+                               creationflags=_NOWIN, timeout=20)
+            _filters[name] = r.returncode == 0 and b"Unknown filter" not in r.stdout + r.stderr
+        except Exception:
+            _filters[name] = False
+    return _filters[name]
+
+
 def probe(path: str) -> dict:
     """width/height (after rotation), fps, duration, has_audio."""
     r = subprocess.run([exe(), "-hide_banner", "-i", path], capture_output=True,

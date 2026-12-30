@@ -368,7 +368,7 @@ def out_size(src_w: int, src_h: int, w: int, h: int, max_side: int = 1920) -> tu
 
 def run_recipe(kind: str, out: str, *, video: str, image: str = "", prompt: str = "", url: str = "",
                quality: str = "auto", max_seconds: float = 0, target_embedding=None, models_dir: str = "",
-               draft: bool = False, progress=None, cancel=None) -> dict:
+               draft: bool = False, face_lock: bool = True, progress=None, cancel=None) -> dict:
     """target_embedding (character only): the face identity of the person to
     replace, from the studio's people scan; without it, the largest person."""
     srv = ensure_running(url, progress, cancel)
@@ -405,7 +405,19 @@ def run_recipe(kind: str, out: str, *, video: str, image: str = "", prompt: str 
     if missing:
         raise ComfyError("ב-ComfyUI חסרים תוספים: " + ", ".join(missing) + ". הריצו שוב את ההתקנה האוטומטית.")
     img_name = _upload(base, image) if image else ""
-    segs = recipes.chain(total, recipes.seg_len(srv["vram_gb"], w, h))
+    cuts = ff.scene_cuts(video, recipes.FPS, dur) if kind == "character" else []
+    segs = recipes.chain(total, recipes.seg_len(srv["vram_gb"], w, h), cuts)
+    lock = None             # the same face from the photo on the character in every frame
+    if face_lock and kind == "character" and image and models_dir:
+        from . import faceswap
+        if faceswap.missing_models(models_dir):
+            notes.append("נעילת הפנים דולגה כי מודלי הפנים לא מותקנים")
+        else:
+            try:
+                lock = faceswap.FaceLock(models_dir, [image])
+            except Exception as e:      # a lock that cannot start must not cost the whole render
+                notes.append(f"נעילת הפנים דולגה: {e}")
+    sx, sy = W / w, H / h
     seed = random.randint(1, 2 ** 31)       # one seed for the whole video: the same look in every segment
     tail = []                               # the last frames of the previous segment's result
     tmpdir = tempfile.mkdtemp(prefix="studio-seg-")
@@ -414,7 +426,7 @@ def run_recipe(kind: str, out: str, *, video: str, image: str = "", prompt: str 
     kept = seen = 0
     t0 = time.time()
     try:
-        for i, (start, n) in enumerate(segs):
+        for i, (start, n, carry, end) in enumerate(segs):
             if cancel is not None and cancel.is_set():
                 raise ff.Cancelled()
             seg = os.path.join(tmpdir, f"seg{i}.mp4")
@@ -422,16 +434,18 @@ def run_recipe(kind: str, out: str, *, video: str, image: str = "", prompt: str 
                     f"fps={recipes.FPS},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},"
                     f"setsar=1,tpad=stop_mode=clone:stop=-1", "-frames:v", str(n),
                     "-c:v", "libx264", "-crf", "14", "-pix_fmt", "yuv420p", seg])
-            target = ""
-            if follow:
+            target, pts = "", None
+            track = target_embedding is not None and models_dir and (follow or lock is not None)
+            if track:           # where the chosen person is: for our node, and for the face lock
                 if progress:
                     progress(min(0.97, i / len(segs)), f"קטע {i + 1} מתוך {len(segs)} · מאתר את הדמות שנבחרה")
                 from . import faceswap
                 pts = faceswap.face_points(models_dir, ff.read_frames(seg, w, h), target_embedding)
                 seen += sum(p is not None for p in pts)
-                target = json.dumps({"points": pts})
+                if follow:
+                    target = json.dumps({"points": pts})
             motion = ""
-            if tail and kind == "character":
+            if carry and tail and kind == "character":
                 mp = os.path.join(tmpdir, f"motion{i}.mp4")
                 mw = ff.Writer(mp, w, h, recipes.FPS, crf=8)
                 for fr in tail:
@@ -452,16 +466,25 @@ def run_recipe(kind: str, out: str, *, video: str, image: str = "", prompt: str 
                              f"קטע {i + 1} מתוך {len(segs)} · {msg}")
             got = _queue(base, api, os.path.join(tmpdir, f"out{i}"), seg_progress, cancel)
             frames = list(ff.read_frames(got, w, h))
-            # Wan drops the carried frames itself; a workflow that does not gets them dropped here
-            skip = recipes.CARRY if i and len(frames) >= n else 0
-            if i and not frames[skip:]:
-                raise ComfyError("ComfyUI לא החזיר פריימים חדשים בקטע " + str(i + 1))
-            tail = frames[-recipes.CARRY:]
-            for fr in frames[skip:]:
-                if kept >= total:
-                    break
-                wr.write(fr if (W, H) == (w, h) else _sharpen_up(fr, W, H))
-                kept += 1
+            # the frames Wan returns start after the carried ones; a workflow that returns them too gets them dropped
+            first = start + (recipes.CARRY if carry and (motion or len(frames) >= n) else 0)
+            if motion and len(frames) >= n:
+                frames = frames[recipes.CARRY:]
+            if not frames:
+                raise ComfyError("ComfyUI לא החזיר פריימים בקטע " + str(i + 1))
+            mine = [(first + j, fr) for j, fr in enumerate(frames) if kept <= first + j < min(end, total)]
+            tail = [fr for _, fr in mine[-recipes.CARRY:]]
+            for idx, fr in mine:
+                if (W, H) != (w, h):
+                    fr = _sharpen_up(fr, W, H)
+                if lock is not None:
+                    p = pts[idx - start] if pts and idx - start < len(pts) else None
+                    if track and p is None:
+                        lock.prev = None        # the person is not seen here: leave the frame as Wan made it
+                    else:
+                        fr = lock.apply(fr, (p[0] * sx, p[1] * sy) if p else None)
+                wr.write(fr)
+                kept = idx + 1
         wr.close()
     except BaseException:
         wr.close(ok=False)
@@ -479,6 +502,9 @@ def run_recipe(kind: str, out: str, *, video: str, image: str = "", prompt: str 
            "seconds": int(time.time() - t0), "fps": recipes.FPS, "render": f"{w}x{h}"}
     if draft:
         res["draft"] = True
+    if lock is not None:
+        res["face_locked"] = lock.locked
+    res["cuts"] = len(cuts)
     if notes:
         res["note"] = "; ".join(notes)
     return res

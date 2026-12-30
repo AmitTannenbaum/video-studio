@@ -115,22 +115,36 @@ DRAFT_STEPS = 4   # "quick draft": the distilled LoRA in the template was made f
 CARRY = 5    # frames of the previous segment's result handed to the next one (continue_motion)
 
 
-def chain(total: int, seg: int = SEG) -> list[tuple[int, int]]:
-    """[(start_frame, frames_to_render)] for rendering a long video in pieces
-    that carry on from each other. Every piece after the first starts CARRY
-    frames before the previous one ended: those frames are given to Wan as
-    the motion to continue (the previous piece's own result), so the character
-    stays the same person, and Wan returns only the frames after them."""
+def chain(total: int, seg: int = SEG, cuts=()) -> list[tuple[int, int, bool, int]]:
+    """[(start_frame, frames_to_render, carries_on, end)] for rendering a long
+    video in pieces. A piece that carries on starts CARRY frames before the
+    previous one ended: those frames are handed to Wan as the motion to
+    continue (the previous piece's own result), so the character stays the
+    same, and Wan returns only the frames after them. Where the video cuts to
+    a new shot (`cuts`, frame numbers), a piece ends exactly at the cut and the
+    next one starts fresh there, so any change falls on the cut, where it is
+    not seen. `end`: the first frame that is not this piece's to keep."""
     def pad(n):                                     # Wan needs 4k+1 frames
         return 4 * ((max(n, 1) - 1 + 3) // 4) + 1
-    out, start, n = [], 0, min(seg, pad(total))
-    out.append((0, n))
-    done = n
-    while done < total:
-        start = done - CARRY
-        n = min(seg, max(pad(total - start), 2 * CARRY - 1))
-        out.append((start, n))
-        done = start + n
+    cuts = sorted(c for c in set(cuts) if 0 < c < total)
+    out, s, carry = [], 0, False
+    while s < total:
+        new = s + (CARRY if carry else 0)           # the first frame this piece adds
+        cut = next((c for c in cuts if new + 8 <= c <= s + seg), None)
+        if cut is not None:
+            out.append((s, pad(cut - s), carry, cut))
+            s, carry = cut, False
+            continue
+        n = min(seg, max(pad(total - s), 2 * CARRY - 1 if carry else 1))
+        end = min(s + n, total)
+        nxt = next((c for c in cuts if c > new), None)
+        if nxt is not None and end < nxt < end + 8 and nxt - 8 >= new + 8:
+            end = nxt - 8                           # end a little early, so the next piece can end on that cut
+            n = pad(end - s)
+        out.append((s, n, carry, end))
+        if end >= total:
+            break
+        s, carry = end - CARRY, True
     return out
 
 

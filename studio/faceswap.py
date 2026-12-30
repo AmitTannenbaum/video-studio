@@ -246,6 +246,49 @@ class FaceEngine:
         roi[:] = (p.astype(np.float32) * m + roi.astype(np.float32) * (1 - m)).astype(np.uint8)
 
 
+class FaceLock:
+    """Puts the same face (from the character's photo) on the generated
+    character in every frame, so it does not drift between segments.
+    `point` (optional): where the character's face is, to pick it among others."""
+
+    def __init__(self, models_dir: str, photos: list[str]):
+        self.eng = engine(models_dir)
+        imgs = [im for im in (cv2.imdecode(np.fromfile(p, np.uint8), cv2.IMREAD_COLOR) for p in photos) if im is not None]
+        self.ident = self.eng.identity(imgs)
+        self.prev = None            # last face: (bbox, kps), for smoothing and for picking the same one
+        self.locked = 0
+
+    def apply(self, frame: np.ndarray, point=None) -> np.ndarray:
+        faces = self.eng.detect(frame, 0.45)
+        faces = [f for f in faces if f["bbox"][2] - f["bbox"][0] >= 24]
+        f = None
+        if faces and point is not None:
+            px, py = point
+            inside = [g for g in faces if g["bbox"][0] - 20 <= px <= g["bbox"][2] + 20 and g["bbox"][1] - 20 <= py <= g["bbox"][3] + 20]
+            f = min(inside or faces, key=lambda g: (g["bbox"][0] + g["bbox"][2] - 2 * px) ** 2 + (g["bbox"][1] + g["bbox"][3] - 2 * py) ** 2)
+            if not inside and self.prev is not None and _iou(self.prev[0], f["bbox"]) < 0.3:
+                f = None
+        elif faces and self.prev is not None:
+            f = max(faces, key=lambda g: _iou(self.prev[0], g["bbox"]))
+            if _iou(self.prev[0], f["bbox"]) < 0.3:
+                f = None
+        if f is None and faces and point is None:
+            f = max(faces, key=lambda g: (g["bbox"][2] - g["bbox"][0]) * (g["bbox"][3] - g["bbox"][1]))
+        if f is None:
+            self.prev = None
+            return frame
+        kps = f["kps"]
+        if self.prev is not None and _iou(self.prev[0], f["bbox"]) > 0.3:
+            size = max(f["bbox"][2] - f["bbox"][0], 1.0)
+            a = float(np.clip(float(np.abs(kps - self.prev[1]).mean()) / size / 0.02, 0.35, 1.0))
+            kps = a * kps + (1 - a) * self.prev[1]
+        self.prev = (f["bbox"], kps)
+        frame = frame.copy()
+        self.eng.swap_face(frame, kps, self.ident, occlusion=True, boost=auto_boost(kps))
+        self.locked += 1
+        return frame
+
+
 def auto_boost(kps: np.ndarray) -> int:
     """Swap resolution worth spending on a face of this size in the frame:
     the eye-to-mouth span is ~40% of the 128px swap crop."""

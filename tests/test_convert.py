@@ -177,19 +177,25 @@ check("segments: 480p on 4GB goes in 45-frame segments, 360p and 8GB stay at 81"
       (recipes.seg_len(4.0, 848, 480), recipes.seg_len(4.0, 640, 368), recipes.seg_len(8.0, 848, 480)) == (45, 81, 81))
 def _covered(segs):
     got, done = [], 0
-    for i, (s0, n) in enumerate(segs):
-        new = range(s0 + (recipes.CARRY if i else 0), s0 + n)
-        assert i == 0 or s0 == done - recipes.CARRY, segs      # starts on the frames it carries on from
-        got += list(new)
-        done = s0 + n
+    for s0, n, carry, end in segs:
+        assert s0 == (done - recipes.CARRY if carry else done), segs      # carries on from the last kept frames, or starts fresh where the last one ended
+        got += list(range(s0 + (recipes.CARRY if carry else 0), end))
+        assert end <= s0 + n, segs
+        done = end
     return got
 
 
 ch = recipes.chain(112, 45)
 check("chain of 45: 7s covered once, each piece carries on from the last 5 frames",
-      _covered(ch)[:112] == list(range(112)) and all((n - 1) % 4 == 0 for _, n in ch) and ch[0] == (0, 45), ch)
+      _covered(ch) == list(range(112)) and all((n - 1) % 4 == 0 for _, n, _, _ in ch) and ch[0] == (0, 45, False, 45)
+      and all(c for _, _, c, _ in ch[1:]), ch)
 check("chain: short video = one piece; tail piece only as long as needed",
-      recipes.chain(30, 81) == [(0, 33)] and recipes.chain(90, 81) == [(0, 81), (76, 17)], recipes.chain(90, 81))
+      recipes.chain(30, 81) == [(0, 33, False, 30)] and recipes.chain(90, 81) == [(0, 81, False, 81), (76, 17, True, 90)],
+      recipes.chain(90, 81))
+cc = recipes.chain(200, 45, cuts=[30, 33, 120])
+check("chain: pieces end exactly on the cuts and the next starts fresh there; nothing missed or doubled",
+      _covered(cc) == list(range(200)) and cc[0] == (0, 33, False, 30) and cc[1][:3] == (30, 45, False)
+      and any(x[0] == 120 and not x[2] for x in cc) and all((n - 1) % 4 == 0 for _, n, _, _ in cc), cc)
 mot = recipes.build("character", fake_info(recipes._ui("character")), video="s.mp4", image="r.png", motion="m.mp4")
 wan = [v for v in mot.values() if v["class_type"] == "WanAnimateToVideo"]
 check("continue_motion: the previous frames are loaded and wired into Wan",
@@ -307,12 +313,12 @@ def fake_points(models_dir, frames, emb):
 faceswap.face_points = fake_points
 seen["vram"] = 8
 res = comfy.run_recipe("character", out, video=SRC, image=img, prompt="", url=f"http://127.0.0.1:{srv.server_port}",
-                       max_seconds=2, target_embedding=[0.0] * 512, models_dir="x")
+                       max_seconds=2, target_embedding=[0.0] * 512, models_dir="x", face_lock=False)
 check("chosen person, ComfyUI without our node: falls back to the largest, says so",
       "note" in res and not calls and "PoseAndFaceDetection" in {v["class_type"] for v in seen["last"].values()}, res)
 OI_CHAR[recipes.PICK_NODE] = {"input": {"required": {}}}
 res = comfy.run_recipe("character", out, video=SRC, image=img, prompt="", url=f"http://127.0.0.1:{srv.server_port}",
-                       max_seconds=2, target_embedding=[0.0] * 512, models_dir="x")
+                       max_seconds=2, target_embedding=[0.0] * 512, models_dir="x", face_lock=False)
 pk = [v for v in seen["last"].values() if v["class_type"] == recipes.PICK_NODE]
 pts = json.loads(pk[0]["inputs"]["target"])["points"] if pk else []
 check("chosen person: one point per segment frame reaches the node", calls == [33] and len(pts) == 33

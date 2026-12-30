@@ -283,7 +283,8 @@ def _finish(out: str, res: dict) -> dict:
     return dict(res or {}, width=info["width"], height=info["height"], duration=round(info["duration"], 2))
 
 
-def _cast_passes(cast, video, out, *, prompt, url, quality, max_seconds, draft, progress, cancel) -> dict:
+def _cast_passes(cast, video, out, *, prompt, url, quality, max_seconds, draft, progress, cancel,
+                 face_lock=True) -> dict:
     """Full swap of several people: Wan replaces one person per pass, and each
     pass works on the previous pass's result."""
     cur, notes, res = video, [], {}
@@ -296,7 +297,7 @@ def _cast_passes(cast, video, out, *, prompt, url, quality, max_seconds, draft, 
                     progress((i + p) / len(cast), f"דמות {i + 1} מתוך {len(cast)} · {msg}")
             res = comfy.run_recipe("character", dest, video=cur, image=refs[0], prompt=prompt, url=url,
                                    quality=quality, max_seconds=max_seconds if i == 0 else 0, draft=draft,
-                                   target_embedding=person["embedding"], models_dir=MODELS,
+                                   target_embedding=person["embedding"], models_dir=MODELS, face_lock=face_lock,
                                    progress=sub, cancel=cancel)
             if res.get("note"):
                 notes.append(f"דמות {i + 1}: {res['note']}")
@@ -325,7 +326,8 @@ def _gallery() -> list[dict]:
         for c in items:
             if os.path.isfile(os.path.join(d, c.get("file", ""))):
                 out.append({"token": "c:" + c["file"], "url": "/media/c/" + c["file"], "name": c.get("name") or "",
-                            "builtin": builtin, "kind": "image"})
+                            "builtin": builtin, "kind": "image", "gender": c.get("gender", ""), "age": c.get("age", "")})
+    out.sort(key=lambda c: c["builtin"])       # your own first
     return out
 
 
@@ -563,6 +565,7 @@ def job_create():
             prompt, url = (o.get("prompt") or "").strip(), _settings().get("comfy_url", "")
             quality, max_s = o.get("quality") or "auto", float(o.get("max_seconds") or 0)
             draft = bool(o.get("draft"))
+            lock = o.get("face_lock", True) is not False
             if draft:                           # quick draft: smallest picture, fewer steps
                 quality = "360"
             if len(cast) > 1:                   # one pass per person, each on the previous result
@@ -571,7 +574,8 @@ def job_create():
 
                 def fn(progress, cancel):
                     return _finish(out, _cast_passes(cast, video, out, prompt=prompt, url=url, quality=quality,
-                                                     max_seconds=max_s, draft=draft, progress=progress, cancel=cancel))
+                                                     max_seconds=max_s, draft=draft, face_lock=lock,
+                                                     progress=progress, cancel=cancel))
             elif os.path.exists(flow):            # the user's own workflow wins
 
                 def fn(progress, cancel):
@@ -582,7 +586,7 @@ def job_create():
                 def fn(progress, cancel):
                     return _finish(out, comfy.run_recipe("character", out, video=video, image=refs[0], prompt=prompt,
                                                          url=url, quality=quality, max_seconds=max_s,
-                                                         target_embedding=temb, models_dir=MODELS,
+                                                         target_embedding=temb, models_dir=MODELS, face_lock=lock,
                                                          draft=draft, progress=progress, cancel=cancel))
             else:
                 return _err("המנוע המלא עוד לא הותקן. בלשונית 'מנוע והגדרות' לחצו 'התקן מנוע מלא'.")

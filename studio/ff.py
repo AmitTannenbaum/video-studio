@@ -212,3 +212,24 @@ def grab_frame(path: str, t: float, out_jpg: str, max_side: int = 960) -> bool:
                         f"scale='min({max_side},iw)':-2", "-q:v", "3", out_jpg],
                        capture_output=True, creationflags=_NOWIN)
     return r.returncode == 0 and os.path.exists(out_jpg)
+
+
+def scene_cuts(path: str, fps: float, seconds: float = 0, thr: float = 0.3) -> list[int]:
+    """Frame numbers (at `fps`) where the picture cuts to a new shot."""
+    args = [exe(), "-hide_banner", "-nostdin", "-loglevel", "error"] + (["-t", f"{seconds:.3f}"] if seconds else []) + [
+        "-i", path, "-an", "-vf", f"fps={fps},scale=160:-2,select='gt(scene,{thr})',metadata=print:file=-",
+        "-f", "null", "-"]
+    try:
+        out = subprocess.run(args, capture_output=True, timeout=600, creationflags=_NOWIN).stdout.decode("ascii", "replace")
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    cuts = []
+    for tok in out.split():
+        if tok.startswith("pts_time:"):
+            try:
+                c = int(round(float(tok[9:]) * fps))
+            except ValueError:
+                continue
+            if c > 0 and (not cuts or c - cuts[-1] > 2):
+                cuts.append(c)
+    return cuts

@@ -353,18 +353,19 @@ check("ad needs app name", c.post("/api/jobs", json={"type": "ad", "video": up["
 
 # the character gallery
 g = c.get("/api/characters").get_json()["characters"]
-check("gallery: the 10 built-in characters, served", len(g) == 10 and all(x["builtin"] for x in g)
+check("gallery: the 50 built-in characters, served, with gender and age", len(g) == 50 and all(x["builtin"] for x in g)
+      and {x["gender"] for x in g} == {"m", "f"} and {x["age"] for x in g} == {"18-29", "30-44", "45-59", "60-85"}
       and c.get(g[0]["url"]).status_code == 200 and webapp._path(g[0]["token"], webapp.IMAGE), g[:1])
 check("gallery: no path tricks", webapp._path("c:../app.py") == "" and webapp._path("c:..\\x") == "")
 with open(os.path.join(ROOT, "studio", "characters", "char01.jpg"), "rb") as f:
     mine = c.post("/api/upload", data={"file": (io.BytesIO(f.read()), "me.jpg")}).get_json()
 r = c.post("/api/characters", json={"token": mine["token"], "name": "אני"}).get_json()
 g2 = c.get("/api/characters").get_json()["characters"]
-check("gallery: a photo of mine is kept, with its name", len(g2) == 11 and g2[-1]["name"] == "אני" and not g2[-1]["builtin"]
+check("gallery: a photo of mine is kept, with its name, listed first", len(g2) == 51 and g2[0]["name"] == "אני" and not g2[0]["builtin"]
       and c.get(r["character"]["url"]).status_code == 200, r)
 check("gallery: built-in ones cannot be deleted", c.delete("/api/characters/char01.jpg").status_code == 400)
 check("gallery: mine can", c.delete("/api/characters/" + r["character"]["token"][2:]).status_code == 200
-      and len(c.get("/api/characters").get_json()["characters"]) == 10)
+      and len(c.get("/api/characters").get_json()["characters"]) == 50)
 r = c.post("/api/jobs", json={"type": "swap", "video": up["token"], "images": [g[3]["token"]], "consent": True, "engine": "wan"})
 check("gallery character accepted as the new character", r.status_code == 400 and "התקן מנוע מלא" in r.get_json()["error"], r.get_json())
 

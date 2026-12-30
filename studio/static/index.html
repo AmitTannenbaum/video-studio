@@ -15,6 +15,9 @@ button,input,select,textarea{font:inherit;color:inherit}
 header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line);background:#12131a;position:sticky;top:0;z-index:5}
 .brand{font-weight:800;font-size:18px;display:flex;align-items:center;gap:10px}
 .brand i{width:28px;height:28px;border-radius:9px;background:linear-gradient(135deg,var(--acc),#ff7ac3);display:inline-block}
+.ver{font:inherit;font-size:12px;color:var(--mut);background:none;border:1px solid var(--line);border-radius:99px;padding:4px 10px;cursor:pointer;display:flex;gap:6px;align-items:center}
+.ver:hover{border-color:var(--acc);color:var(--txt)}
+.ver .ok,.ver .warn{font-weight:700}
 .pill{margin-inline-start:auto;font-size:13px;color:var(--mut);background:var(--panel);border:1px solid var(--line);border-radius:99px;padding:5px 12px;display:flex;gap:8px;align-items:center}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--ok)}
 .dot.w{background:var(--warn)}
@@ -130,6 +133,7 @@ input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);bo
 <body>
 <header>
   <div class="brand"><i></i>סטודיו וידאו מקומי</div>
+  <button class="ver" id="ver" title="לחצו כדי לבדוק אם יש עדכון"><span id="ver-n"></span><span id="ver-s"></span></button>
   <div class="pill"><span class="dot" id="st-dot"></span><span id="st-txt">בודק את המחשב...</span></div>
 </header>
 <div class="upd hide" id="upd"><div><b id="upd-t"></b><div class="mut" id="upd-n"></div></div>
@@ -899,7 +903,25 @@ $('btn-models').addEventListener('click', function () {
 
 /* ---------- status ---------- */
 var UPD_FROM = '';
+function syncVer(s) {
+  var u = s.update || {};
+  $('ver-n').textContent = 'גרסה ' + (s.version || '');
+  var st = $('ver-s');
+  if (u.updating) { st.textContent = '· מעדכן...'; st.className = 'warn'; }
+  else if (u.available) { st.textContent = '· יש עדכון ' + u.available; st.className = 'warn'; }
+  else if (u.checked && u.latest) { st.textContent = '· הגרסה הכי חדשה'; st.className = 'ok'; }
+  else if (u.checked) { st.textContent = '· לא הצלחתי לבדוק עדכונים'; st.className = 'mut'; }
+  else { st.textContent = '· בודק עדכונים...'; st.className = 'mut'; }
+}
+$('ver').addEventListener('click', function () {
+  $('ver-s').textContent = '· בודק עדכונים...'; $('ver-s').className = 'mut';
+  api('POST', '/api/update/check').then(function () { return loadStatus(); }).then(function () {
+    var u = (S.status && S.status.update) || {};
+    if (u.available) $('upd').scrollIntoView({ behavior: 'smooth' });
+  }).catch(function () {});
+});
 function syncUpdate(s) {
+  syncVer(s);
   var u = s.update || {}, box = $('upd');
   if (UPD_FROM && s.version !== UPD_FROM) { location.reload(); return; }       // the new version is up
   if (u.updating) {

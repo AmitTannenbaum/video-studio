@@ -31,7 +31,7 @@ ZIP_URL = os.environ.get("STUDIO_UPDATE_ZIP_URL") or \
 KEEP = {".venv", "data", "models", "comfyui", "workflows", ".git"}
 UNKEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\VideoStudio"
 _NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-_state = {"checked": False, "available": "", "notes": "", "updating": False, "error": "", "message": ""}
+_state = {"checked": False, "available": "", "notes": "", "updating": False, "error": "", "message": "", "latest": ""}
 _lock = threading.Lock()
 
 
@@ -78,7 +78,7 @@ def check() -> dict:
             pass
     with _lock:
         _state.update(checked=True, available=latest if latest and parse(latest) > parse(__version__) else "",
-                      notes=notes)
+                      notes=notes, latest=latest)
         return dict(_state)
 
 

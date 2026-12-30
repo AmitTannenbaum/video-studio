@@ -161,6 +161,11 @@ def alive():
     return jsonify(ok=True)
 
 
+@app.post("/api/update/check")
+def update_check():
+    return jsonify(update.check())
+
+
 @app.post("/api/update")
 def update_now():
     st = update.state()

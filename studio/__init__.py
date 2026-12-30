@@ -1,5 +1,5 @@
 """Video Studio."""
-__version__ = "1.5.2"
+__version__ = "1.6.0"
 
 
 def _native_tls() -> None:

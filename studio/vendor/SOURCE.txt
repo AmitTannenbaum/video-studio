@@ -1,2 +1,0 @@
-phonikud: Hebrew text to IPA, from https://github.com/thewh1teagle/phonikud
-commit a29a75b473b0f132a0bbee41dad38763035211dc, CC BY 4.0 (see phonikud/LICENSE), unmodified.

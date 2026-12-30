@@ -1,4 +1,5 @@
 """The local web app: http://127.0.0.1:7860 - never listens on the network."""
+import hashlib
 import json
 import os
 import re
@@ -15,7 +16,7 @@ from flask import Flask, abort, jsonify, request, send_from_directory
 
 import atexit
 
-from . import __version__, ad, captions, comfy, edit, faceswap, ff, hw, setup_comfy, setup_models, timeline, update, voice, window
+from . import __version__, ad, captions, cartesia, comfy, edit, faceswap, ff, hw, setup_comfy, setup_models, timeline, update, voice, window
 from .jobs import Jobs
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -151,6 +152,7 @@ def status():
                    workflows={k: _flow_state(k) for k in FLOW_KINDS},
                    captions={"installed": captions.installed(), "ready": captions.ready()},
                    voice={"ready": voice.ready()},
+                   cartesia=_cartesia_state(),
                    update=update.state(),
                    version=__version__)
 
@@ -187,17 +189,95 @@ def update_now():
     return jsonify(ok=True)
 
 
+def _save_settings(**kw) -> None:
+    st = dict(_settings(), **kw)
+    tmp = _settings_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(st, f)
+    os.replace(tmp, _settings_path)
+
+
 @app.post("/api/settings")
 def settings_save():
-    url = (request.get_json(silent=True) or {}).get("comfy_url", "").strip()
+    o = request.get_json(silent=True) or {}
+    if "cartesia_key" in o:
+        key = str(o.get("cartesia_key") or "").strip()
+        if key:
+            try:
+                cartesia.check(key)
+            except cartesia.CartesiaError as e:
+                return _err(str(e))
+        _save_settings(cartesia_key=key)
+        return jsonify(ok=True, cartesia=_cartesia_state())
+    url = str(o.get("comfy_url") or "").strip()
     if url:
         try:
             url = comfy._local(url)
         except comfy.ComfyError as e:
             return _err(str(e))
-    with open(_settings_path, "w", encoding="utf-8") as f:
-        json.dump({"comfy_url": url}, f)
+    _save_settings(comfy_url=url)
     return jsonify(ok=True, comfy=comfy.find(url))
+
+
+def _ckey() -> str:
+    return _settings().get("cartesia_key", "") or os.environ.get("CARTESIA_API_KEY", "")
+
+
+def _cartesia_state() -> dict:
+    k = _ckey()
+    return {"connected": bool(k), "masked": (k[:8] + "..." + k[-4:]) if len(k) > 16 else ("נשמר" if k else "")}
+
+
+@app.get("/api/cartesia/voices")
+def cartesia_voices():
+    try:
+        return jsonify(voices=cartesia.voices(_ckey(), refresh=request.args.get("refresh") == "1"))
+    except cartesia.CartesiaError as e:
+        return _err(str(e))
+
+
+@app.get("/api/cartesia/preview/<vid>")
+def cartesia_preview(vid: str):
+    if not all(c.isalnum() or c == "-" for c in vid) or len(vid) > 64:
+        abort(404)
+    try:
+        p = cartesia.preview(vid, os.path.join(DATA, "cartesia_previews"), _ckey())
+    except cartesia.CartesiaError as e:
+        return _err(str(e))
+    return send_from_directory(os.path.dirname(p), os.path.basename(p), max_age=86400)
+
+
+def _video_id(path: str) -> str:
+    h = hashlib.sha1(str(os.path.getsize(path)).encode())
+    with open(path, "rb") as f:
+        h.update(f.read(1 << 20))
+    return h.hexdigest()[:20]
+
+
+def _speech_cues(tok: str, video: str, progress) -> list:
+    """The transcript of the video: the one already made on the text tab, or a new one."""
+    st = _tx.get(tok or "")
+    if st and st.get("status") == "done":
+        return st["cues"]
+    ws = captions.words(video, 0.0, 0.0, lambda p, m: progress(0.3 * p, m))
+    return [[round(a, 2), round(b, 2), t] for a, b, t in captions.cues(ws, max_chars=48, max_dur=5.0)]
+
+
+def _speaker_voice(video: str, cues: list, key: str, fresh: bool = False) -> str:
+    """A Cartesia clone of the person in the video, made once per video."""
+    path = os.path.join(DATA, "cartesia_clones.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            known = json.load(f)
+    except Exception:
+        known = {}
+    vid = _video_id(video)
+    if known.get(vid) and not fresh:
+        return known[vid]
+    known[vid] = cartesia.clone(cartesia.read(video), cues, "קול מהסרטון " + time.strftime("%d.%m %H:%M"), key)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(known, f)
+    return known[vid]
 
 
 @app.post("/api/workflow/<kind>")
@@ -619,7 +699,7 @@ def job_create():
     video = _path(o.get("video"), VIDEO)
     if not video:
         return _err("העלו סרטון קודם")
-    name = _out_name(kind if kind in ("swap", "edit", "ad", "voice") else "x")
+    name = _out_name(kind if kind in ("swap", "edit", "ad", "voice", "dub") else "x")
     if o.get("subs") and kind in ("edit", "ad") and o.get("engine") != "ai" and not captions.installed():
         return _err("רכיב הכתוביות האוטומטיות לא מותקן. הריצו שוב את install.bat")
     out = os.path.join(OUT, name)
@@ -759,6 +839,64 @@ def job_create():
             label = f" ({names[st]})" if len(styles) > 1 else ""
             made.append(jobs.add("ad", "פרסומת: " + opts["app_name"].strip()[:40] + label, fn, name))
         return jsonify(_public(made[0]))
+    elif kind == "voice" and o.get("engine") == "cartesia":
+        cv, key, tok = str(o.get("cvoice") or ""), _ckey(), o.get("video")
+        if not key:
+            return _err("חסר מפתח של Cartesia. הדביקו אותו בלשונית \"מנוע והגדרות\".")
+        if not cv:
+            return _err("בחרו קול מהרשימה")
+        if not captions.installed():
+            return _err("רכיב התמלול לא מותקן. הריצו שוב את install.bat")
+        if not ff.probe(video)["has_audio"]:
+            return _err("אין קול בסרטון הזה")
+
+        def fn(progress, cancel):
+            cues = _speech_cues(tok, video, progress)
+            if not cues:
+                raise cartesia.CartesiaError("לא נמצא דיבור בסרטון")
+            r = cartesia.speak(video, out, cues, cv, key, keep_rest=False,
+                               progress=lambda p, m: progress(0.3 + 0.7 * p, m), cancel=cancel)
+            return _finish(out, r)
+        title = "שינוי קול: " + (str(o.get("cvoice_name") or "")[:30] or "Cartesia")
+    elif kind == "dub":
+        key, tok = _ckey(), o.get("video")
+        if not key:
+            return _err("חסר מפתח של Cartesia. הדביקו אותו בלשונית \"מנוע והגדרות\".")
+        cues, only = o.get("cues"), o.get("only")
+        try:
+            cues = [[float(a), float(b), str(t)[:300]] for a, b, t in cues][:2000]
+            only = sorted({int(i) for i in only if 0 <= int(i) < len(cues)})
+        except (TypeError, ValueError):
+            return _err("הטקסט לא תקין. תמללו שוב.")
+        if not only:
+            return _err("לא שיניתם אף שורה. ערכו את הטקסט ואז נסו שוב.")
+        cv = str(o.get("cvoice") or "speaker")
+
+        def fn(progress, cancel):
+            voice_id = cv
+            if cv == "speaker":
+                progress(0.02, "משכפל את הקול של הדובר")
+                voice_id = _speaker_voice(video, cues, key)
+            try:
+                r = cartesia.speak(video, out, cues, voice_id, key, only=only, keep_rest=True,
+                                   progress=progress, cancel=cancel)
+            except cartesia.CartesiaError as e:
+                if cv != "speaker" or "לא נמצא" not in str(e):
+                    raise
+                voice_id = _speaker_voice(video, cues, key, fresh=True)   # the clone was deleted in Cartesia
+                r = cartesia.speak(video, out, cues, voice_id, key, only=only, keep_rest=True,
+                                   progress=progress, cancel=cancel)
+            if o.get("subs"):
+                progress(0.95, "מוסיף כתוביות")
+                tmp = out[:-4] + ".nosubs.mp4"
+                os.replace(out, tmp)
+                try:
+                    r.update(edit.edit_video(tmp, out, {"cues": cues, "subs": True, "aspect": "orig", "audio": "keep"}))
+                finally:
+                    if os.path.exists(tmp):
+                        os.remove(tmp)
+            return _finish(out, r)
+        title = "טקסט חדש בקול: " + ("הדובר" if cv == "speaker" else str(o.get("cvoice_name") or "")[:30])
     elif kind == "voice":
         vid, fx = str(o.get("voice") or ""), str(o.get("effect") or "")
         sample = _path(o.get("sample"), AUDIO + VIDEO) if o.get("sample") else None

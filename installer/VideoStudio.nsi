@@ -65,7 +65,7 @@ Var SetupFailed
 !macroend
 
 Function LaunchApp
-  ExecShell "open" "$INSTDIR\run.bat"
+  Exec '"$SYSDIR\wscript.exe" "$INSTDIR\start.vbs"'
 FunctionEnd
 
 Section "Install"
@@ -87,9 +87,9 @@ Section "Install"
   WriteRegDWORD HKCU "${UNKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNKEY}" "NoRepair" 1
 
-  CreateShortcut "$DESKTOP\סטודיו וידאו.lnk" "$INSTDIR\run.bat" "" "$INSTDIR\studio.ico" 0
+  CreateShortcut "$DESKTOP\סטודיו וידאו.lnk" "$SYSDIR\wscript.exe" '"$INSTDIR\start.vbs"' "$INSTDIR\studio.ico" 0
   CreateDirectory "$SMPROGRAMS\סטודיו וידאו"
-  CreateShortcut "$SMPROGRAMS\סטודיו וידאו\סטודיו וידאו.lnk" "$INSTDIR\run.bat" "" "$INSTDIR\studio.ico" 0
+  CreateShortcut "$SMPROGRAMS\סטודיו וידאו\סטודיו וידאו.lnk" "$SYSDIR\wscript.exe" '"$INSTDIR\start.vbs"' "$INSTDIR\studio.ico" 0
   CreateShortcut "$SMPROGRAMS\סטודיו וידאו\הסרת סטודיו וידאו.lnk" "$INSTDIR\Uninstall.exe"
   CreateDirectory "$INSTDIR\data\outputs"
   CreateShortcut "$SMPROGRAMS\סטודיו וידאו\תיקיית התוצאות.lnk" "$INSTDIR\data\outputs"
@@ -122,6 +122,7 @@ Section "Uninstall"
     Delete "$INSTDIR\install.bat"
     Delete "$INSTDIR\install.sh"
     Delete "$INSTDIR\run.bat"
+    Delete "$INSTDIR\start.vbs"
     Delete "$INSTDIR\requirements.txt"
     Delete "$INSTDIR\.gitignore"
     Delete "$INSTDIR\studio.ico"

@@ -15,7 +15,7 @@ from flask import Flask, abort, jsonify, request, send_from_directory
 
 import atexit
 
-from . import __version__, ad, captions, comfy, edit, faceswap, ff, hw, setup_comfy, setup_models, timeline, voice
+from . import __version__, ad, captions, comfy, edit, faceswap, ff, hw, setup_comfy, setup_models, timeline, voice, window
 from .jobs import Jobs
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -740,6 +740,23 @@ def job_delete(jid: str):
     return jsonify(ok=True)
 
 
+@app.post("/api/window")
+def open_another_window():
+    """The shortcut was clicked while the studio already runs: open its window."""
+    url = request.host_url.rstrip("/")
+    window.open_window(url, os.path.join(DATA, "window"))
+    return jsonify(ok=True)
+
+
+def _busy() -> bool:
+    return any(j["status"] in ("queued", "running") for j in jobs.list())
+
+
+def _stop() -> None:
+    comfy.stop_bundled()
+    os._exit(0)
+
+
 @app.post("/api/quit")
 def quit_app():
     """Lets a newer copy that is starting take over the port."""
@@ -751,6 +768,8 @@ def quit_app():
 def _port_free(port: int) -> bool:
     s = socket.socket()
     try:
+        if os.name != "nt":           # Linux/mac: a just-closed studio's TIME_WAIT sockets must not block us
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         s.bind(("127.0.0.1", port))
         return True
     except OSError:
@@ -809,11 +828,20 @@ def _take_port(port: int) -> str:
 def main():
     port = int(os.environ.get("STUDIO_PORT") or 7860)
     url = f"http://127.0.0.1:{port}"
+    if sys.stdout is None or sys.stderr is None:          # started with pythonw (no console): log to a file
+        os.makedirs(DATA, exist_ok=True)
+        log = open(os.path.join(DATA, "studio.log"), "a", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stdout or log
+        sys.stderr = sys.stderr or log
     state = _take_port(port)
     if state == "same":
         print(f"\n  Video Studio is already running: {url}\n")
         if not os.environ.get("STUDIO_NO_BROWSER"):
-            webbrowser.open(url)
+            try:
+                urllib.request.urlopen(urllib.request.Request(url + "/api/window", data=b"", method="POST"),
+                                       timeout=10).close()
+            except Exception:
+                webbrowser.open(url)
         return
     if state == "busy":
         print(f"\n  Port {port} is taken by another program, and it would not close.\n"
@@ -821,7 +849,10 @@ def main():
         sys.exit(1)
     print(f"\n  Video Studio {__version__} is running:  {url}\n  (close this window to stop)\n")
     if not os.environ.get("STUDIO_NO_BROWSER"):
-        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+        def show():
+            if window.open_window(url, os.path.join(DATA, "window")):
+                window.quit_when_closed(_busy, _stop)      # closing the window closes the studio
+        threading.Timer(1.0, show).start()
     atexit.register(comfy.stop_bundled)
     app.run(host="127.0.0.1", port=port, threaded=True, debug=False)
 

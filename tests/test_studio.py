@@ -510,5 +510,26 @@ if not faceswap.missing_models(os.environ["STUDIO_MODELS"]):
 else:
     print("  skip face tests (models not installed)")
 
+# ---- the app window ---------------------------------------------------------
+from studio import window  # noqa: E402
+
+cmd = window.command("edge.exe", "http://127.0.0.1:7860", "C:\\p")
+check("window: app mode, own profile, no browser chrome", cmd[1] == "--app=http://127.0.0.1:7860"
+      and "--user-data-dir=C:\\p" in cmd and "--no-first-run" in cmd, cmd)
+os.environ["STUDIO_WINDOW_BROWSER"] = os.path.join(TMP, "none.exe")
+check("window: a missing browser is not used", window.find_browser() == "")
+del os.environ["STUDIO_WINDOW_BROWSER"]
+stopped, busy = [], [True]
+p1 = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(1.5)"])
+window._procs.append(p1)
+window.quit_when_closed(lambda: busy[0], lambda: stopped.append(time.time()), poll=0.2, grace=0.5)
+time.sleep(1.0)
+check("window: the studio keeps running while its window is open", not stopped)
+time.sleep(1.8)
+check("window: ...and while a job still runs after the window closed", not stopped)
+busy[0] = False
+time.sleep(1.0)
+check("window: closes itself once the window is closed and the jobs are done", len(stopped) == 1)
+
 print("ALL PASS" if not fails else f"{len(fails)} FAILED: {fails}")
 sys.exit(1 if fails else 0)

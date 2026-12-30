@@ -68,15 +68,33 @@ def any_open() -> bool:
         return bool(_procs)
 
 
-def quit_when_closed(busy, stop, poll: float = 2.0, grace: float = 4.0) -> threading.Thread:
+_last_ping = [time.time()]
+
+
+def ping() -> None:
+    """The page says it is still open (every few seconds)."""
+    _last_ping[0] = time.time()
+
+
+def page_alive(timeout: float = 150.0) -> bool:
+    """For a studio that did not open the window itself (it restarted after an
+    update, into the window that was already open): is that page still there?
+    Generous, because a minimized window's timers can slow to once a minute."""
+    return time.time() - _last_ping[0] < timeout
+
+
+def quit_when_closed(busy, stop, poll: float = 2.0, grace: float = 4.0, alive=None) -> threading.Thread:
     """Call stop() once every window is closed and busy() is False.
     `grace`: a new window opened right after the last one closed (a reload,
-    or the shortcut clicked again) keeps the studio running."""
+    or the shortcut clicked again) keeps the studio running.
+    `alive`: how to tell the window is open; default = our window processes."""
+    alive = alive or any_open
+
     def loop():
         closed_since = None
         while True:
             time.sleep(poll)
-            if any_open():
+            if alive():
                 closed_since = None
                 continue
             closed_since = closed_since or time.time()

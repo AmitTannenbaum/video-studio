@@ -111,6 +111,9 @@ ol li{margin-bottom:5px}
 code{background:#262a38;border-radius:6px;padding:1px 6px;font-size:13px;direction:ltr;display:inline-block}
 .empty{color:var(--mut);text-align:center;padding:26px 8px;font-size:14px}
 .hide{display:none!important}
+.upd{display:flex;align-items:center;gap:16px;justify-content:space-between;margin:12px 22px 0;padding:12px 16px;border-radius:12px;border:1px solid var(--acc);background:rgba(168,85,247,.12)}
+.upd .mut{font-size:13px;white-space:pre-line;margin-top:3px}
+.upd .go{width:auto;margin:0;padding:9px 22px;flex:none}
 .mut{color:var(--mut)}
 .spin{display:inline-block;width:12px;height:12px;border:2px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:spin .8s linear infinite;vertical-align:-2px;margin-left:6px}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -122,6 +125,8 @@ input[type=color]{width:100%;height:40px;padding:3px;background:var(--panel2);bo
   <div class="brand"><i></i>סטודיו וידאו מקומי</div>
   <div class="pill"><span class="dot" id="st-dot"></span><span id="st-txt">בודק את המחשב...</span></div>
 </header>
+<div class="upd hide" id="upd"><div><b id="upd-t"></b><div class="mut" id="upd-n"></div></div>
+  <button class="go" id="upd-go">עדכן עכשיו</button></div>
 <nav id="nav">
   <button data-tab="swap" class="on">החלפת דמות</button>
   <button data-tab="studio">עורך וידאו</button>
@@ -795,10 +800,42 @@ $('btn-models').addEventListener('click', function () {
 });
 
 /* ---------- status ---------- */
+var UPD_FROM = '';
+function syncUpdate(s) {
+  var u = s.update || {}, box = $('upd');
+  if (UPD_FROM && s.version !== UPD_FROM) { location.reload(); return; }       // the new version is up
+  if (u.updating) {
+    box.classList.remove('hide'); $('upd-go').disabled = true;
+    $('upd-t').textContent = 'מעדכן לגרסה ' + u.available + '...'; $('upd-n').textContent = (u.message || '') + '\nהחלון ייטען מחדש לבד כשהגרסה החדשה תעלה.';
+    return;
+  }
+  if (!u.available) { box.classList.add('hide'); return; }
+  box.classList.remove('hide'); $('upd-go').disabled = false;
+  $('upd-t').textContent = 'יש גרסה חדשה: ' + u.available + ' (עכשיו מותקנת ' + s.version + ')';
+  $('upd-n').textContent = u.error ? u.error : (u.notes || '');
+  $('upd-n').className = u.error ? 'bad' : 'mut';
+}
+$('upd-go').addEventListener('click', function () {
+  var from = S.status && S.status.version, btn = this;
+  btn.disabled = true;
+  api('POST', '/api/update').then(function () {
+    UPD_FROM = from;
+    $('upd-t').textContent = 'מעדכן...'; $('upd-n').textContent = 'החלון ייטען מחדש לבד כשהגרסה החדשה תעלה.';
+    var poll = setInterval(function () {
+      fetch('/api/status').then(function (r) { return r.json(); }).then(function (s) {
+        S.status = s; syncUpdate(s);
+        if (s.update && s.update.error && !s.update.updating) { clearInterval(poll); UPD_FROM = ''; }
+      }).catch(function () {});                       // the studio is restarting: keep asking
+    }, 1500);
+  }).catch(function (e) { btn.disabled = false; $('upd-n').textContent = e.message; $('upd-n').className = 'bad'; });
+});
+setInterval(function () { fetch('/api/alive', { method: 'POST' }).catch(function () {}); }, 10000);
+fetch('/api/alive', { method: 'POST' }).catch(function () {});
+setTimeout(function () { loadStatus(); }, 12000);          // the update check finishes a few seconds after start
 function loadStatus() {
   return api('GET', '/api/status').then(function (s) {
     var hadMiss = S.status && S.status.models_missing.length;
-    S.status = s; syncEdit();
+    S.status = s; syncEdit(); syncUpdate(s);
     var miss = s.models_missing.length;
     if (hadMiss && !miss && S['swap-video'] && !S.people) resetPeople();     // face models just arrived
     $('st-dot').className = 'dot' + (miss ? ' w' : '');

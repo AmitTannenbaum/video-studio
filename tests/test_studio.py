@@ -531,5 +531,47 @@ busy[0] = False
 time.sleep(1.0)
 check("window: closes itself once the window is closed and the jobs are done", len(stopped) == 1)
 
+# ---- updates -----------------------------------------------------------------
+import zipfile  # noqa: E402
+from studio import update  # noqa: E402
+
+check("update: versions compare as numbers", update.parse("1.10.0") > update.parse("1.9.3") > update.parse("1.9"))
+check("update: notes for one version", update.notes_for("# x\n## 1.6.0\n- a\n- b\n\n## 1.5.0\n- old\n", "1.6.0") == "a\nb")
+inst = os.path.join(TMP, "inst")
+os.makedirs(os.path.join(inst, "data", "outputs")); os.makedirs(os.path.join(inst, "studio"))
+for rel, txt in (("data/outputs/mine.mp4", "mine"), ("studio/__init__.py", '__version__ = "1.0.0"\n'),
+                 ("requirements.txt", "flask\n"), ("studio/old.py", "old")):
+    with open(os.path.join(inst, *rel.split("/")), "w") as f:
+        f.write(txt)
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, "w") as z:
+    z.writestr("video-studio-main/studio/__init__.py", '__version__ = "2.0.0"\n')
+    z.writestr("video-studio-main/studio/new.py", "new")
+    z.writestr("video-studio-main/requirements.txt", "flask\n")
+    z.writestr("video-studio-main/data/outputs/mine.mp4", "REPLACED")
+    z.writestr("video-studio-main/models/x.onnx", "REPLACED")
+r = update._apply(buf.getvalue(), inst)
+rd = lambda rel: open(os.path.join(inst, *rel.split("/"))).read()  # noqa: E731
+check("update: new program files copied over", r["version"] == "2.0.0" and "2.0.0" in rd("studio/__init__.py")
+      and rd("studio/new.py") == "new" and rd("studio/old.py") == "old", r)
+check("update: your results and models are never touched", rd("data/outputs/mine.mp4") == "mine"
+      and not os.path.exists(os.path.join(inst, "models")))
+check("update: same libraries = no reinstall", r["requirements_changed"] is False)
+buf2 = io.BytesIO()
+with zipfile.ZipFile(buf2, "w") as z:
+    z.writestr("video-studio-main/studio/__init__.py", '__version__ = "2.1.0"\n')
+    z.writestr("video-studio-main/requirements.txt", "flask\nnumpy\n")
+check("update: new libraries are noticed", update._apply(buf2.getvalue(), inst)["requirements_changed"] is True)
+try:
+    update._apply(b"not a zip", inst)
+    check("update: a broken download is refused", False)
+except update.UpdateError:
+    check("update: a broken download is refused", True)
+check("update: no leftovers", not [d for d in os.listdir(inst) if d.startswith("studio-update-")])
+window._last_ping[0] = time.time() - 200
+check("window: after an update, a page that stopped calling counts as closed", not window.page_alive())
+window.ping()
+check("window: ...and one that calls counts as open", window.page_alive())
+
 print("ALL PASS" if not fails else f"{len(fails)} FAILED: {fails}")
 sys.exit(1 if fails else 0)

@@ -15,7 +15,7 @@ from flask import Flask, abort, jsonify, request, send_from_directory
 
 import atexit
 
-from . import __version__, ad, captions, comfy, edit, faceswap, ff, hw, setup_comfy, setup_models, timeline, voice, window
+from . import __version__, ad, captions, comfy, edit, faceswap, ff, hw, setup_comfy, setup_models, timeline, update, voice, window
 from .jobs import Jobs
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -151,7 +151,35 @@ def status():
                    workflows={k: _flow_state(k) for k in FLOW_KINDS},
                    captions={"installed": captions.installed(), "ready": captions.ready()},
                    voice={"ready": voice.ready()},
+                   update=update.state(),
                    version=__version__)
+
+
+@app.post("/api/alive")
+def alive():
+    window.ping()
+    return jsonify(ok=True)
+
+
+@app.post("/api/update")
+def update_now():
+    st = update.state()
+    if not st.get("available"):
+        return _err("אין עדכון חדש")
+    if st.get("updating"):
+        return _err("העדכון כבר רץ")
+    if _busy():
+        return _err("יש משימה שרצה עכשיו. חכו שתסתיים ואז עדכנו.")
+
+    def go():
+        try:
+            update.run(progress=lambda m: update._state.update(message=m))
+        except Exception:
+            return                              # the error is in update.state() for the page
+        comfy.stop_bundled()
+        threading.Timer(0.5, os._exit, (0,)).start()   # the new version starts as soon as we are gone
+    threading.Thread(target=go, daemon=True).start()
+    return jsonify(ok=True)
 
 
 @app.post("/api/settings")
@@ -848,7 +876,12 @@ def main():
               "  Restart the computer and open Video Studio again.\n")
         sys.exit(1)
     print(f"\n  Video Studio {__version__} is running:  {url}\n  (close this window to stop)\n")
-    if not os.environ.get("STUDIO_NO_BROWSER"):
+    if not os.environ.get("STUDIO_NO_UPDATE_CHECK"):
+        update.check_soon()
+    if os.environ.get("STUDIO_RESTARTED") and not os.environ.get("STUDIO_NO_BROWSER"):
+        os.environ.pop("STUDIO_RESTARTED", None)      # after an update: the open window reloads into us
+        window.quit_when_closed(_busy, _stop, alive=window.page_alive)
+    elif not os.environ.get("STUDIO_NO_BROWSER"):
         def show():
             if window.open_window(url, os.path.join(DATA, "window")):
                 window.quit_when_closed(_busy, _stop)      # closing the window closes the studio

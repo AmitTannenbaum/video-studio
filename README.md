@@ -141,6 +141,16 @@
 ## בניית קובץ ההתקנה
 `bash installer/build.sh` (צריך NSIS: `apt-get install nsis` ב-Linux, או NSIS ל-Windows עם Git Bash). התוצאה: `dist/VideoStudio-Setup.exe`.
 
+## פרסום גרסה (עדכון אוטומטי למשתמשים)
+הקוד נשמר בתיקייה `video-studio` שבמאגר whatsapp-agent, והמאגר הציבורי `AmitTannenbaum/video-studio` הוא העתק שלה, שממנו הסטודיו מתעדכן. כדי לפרסם גרסה:
+1. מעלים את `__version__` ב-`studio/__init__.py` ומוסיפים פסקה ב-`CHANGES.md` (`## X.Y.Z` ומתחתיה שורות).
+2. מתוך whatsapp-agent:
+```
+git subtree split --prefix=video-studio -b vs-export
+git push https://github.com/AmitTannenbaum/video-studio vs-export:refs/heads/main
+```
+כל סטודיו פתוח יציע "עדכן עכשיו" בפתיחה הבאה.
+
 ## רכיבים
 - זיהוי פנים SCRFD, זהות ArcFace, החלפה inswapper_128, מסכת הסתרה XSeg, שחזור GFPGAN 1.4 - כולם ONNX דרך onnxruntime (DirectML ב-Windows)
 - ffmpeg (מגיע עם החבילה imageio-ffmpeg)
